@@ -111,14 +111,26 @@
       <p class="quiet">Point your desktop slideshow at this folder. Wallpapers that are already saved stay where they are.</p>
       <p id="own-folder" class="quiet"><button type="button" id="use-own-folder">Use a folder inside the app’s folder</button>
         It moves along with the app, and is deleted with it.</p>
-      <span id="screen-label">Your screen, in pixels</span>
-      <div class="screen" role="group" aria-labelledby="screen-label">
-        <input id="screen-width" type="number" min="300" max="20000" required aria-label="Width"> ×
-        <input id="screen-height" type="number" min="300" max="20000" required aria-label="Height">
-      </div>
-      <p class="quiet">Used to choose the version that fits best: sharp enough, and cropped as little as possible. With several screens, enter the largest.</p>
       <label class="check"><input id="highest" type="checkbox"> Always download the highest resolution available</label>
       <p class="quiet">The files are larger and may be cropped more on your screen. Wallpapers that are already saved do not change.</p>
+      <fieldset id="screen-choice">
+        <label for="screen-size">Your screen’s resolution</label>
+        <div class="screen">
+          <select id="screen-size">
+            <option value="1366x768">1366 × 768</option>
+            <option value="1600x900">1600 × 900</option>
+            <option value="1920x1080">1920 × 1080 (Full HD)</option>
+            <option value="2560x1440">2560 × 1440 (QHD)</option>
+            <option value="3840x2160">3840 × 2160 (4K)</option>
+            <option value="custom">Custom…</option>
+          </select>
+          <span id="screen-custom" hidden>
+            <input id="screen-width" type="number" min="300" max="20000" required aria-label="Width in pixels"> ×
+            <input id="screen-height" type="number" min="300" max="20000" required aria-label="Height in pixels">
+          </span>
+        </div>
+        <p id="screen-help" class="quiet"></p>
+      </fieldset>
       <p id="settings-error" role="alert"></p>
       <div class="buttons">
         <span id="version" class="quiet"></span>

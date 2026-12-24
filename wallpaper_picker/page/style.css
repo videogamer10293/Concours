@@ -229,6 +229,9 @@ dialog::backdrop { background: rgb(0 0 0 / 0.65); }
 .check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .screen { display: flex; align-items: center; gap: 8px; }
 .screen input { width: 110px; }
+#screen-choice { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+#screen-choice:disabled :is(label, .screen) { opacity: 0.4; }
+#screen-choice:disabled * { cursor: not-allowed; }
 #settings-error { color: var(--reject); }
 .buttons { align-items: center; display: flex; justify-content: flex-end; gap: 10px; margin-top: 6px; }
 

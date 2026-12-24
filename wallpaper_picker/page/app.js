@@ -83,9 +83,10 @@ function afterWhatIsInSight() {
   return next < 0 ? cards.length : next;
 }
 
+const thisScreen = () => [screen.width, screen.height].map((side) => Math.round(side * devicePixelRatio));
+
 async function setScreen() {
-  const pixels = [screen.width, screen.height].map((side) => Math.round(side * devicePixelRatio));
-  app = await ask("/api/settings", { screen: pixels });
+  app = await ask("/api/settings", { screen: thisScreen() });
 }
 
 async function changeSettings(changes) {
@@ -466,22 +467,40 @@ $("open-settings").addEventListener("click", () => {
   if (!app) return;
   $("folder-input").value = app.settings.folder;
   $("own-folder").hidden = !app.own_folder;
-  [$("screen-width").value, $("screen-height").value] = app.settings.screen || ["", ""];
   $("highest").checked = app.settings.highest;
+  const size = (app.settings.screen || thisScreen()).join("x");
+  $("screen-size").value = size;
+  if ($("screen-size").selectedIndex < 0) $("screen-size").value = "custom";
+  [$("screen-width").value, $("screen-height").value] = size.split("x");
+  paintScreenChoice();
   $("settings-error").textContent = "";
   $("version").textContent = `Version ${app.version}`;
   $("settings").showModal();
+});
+/** The resolution makes no difference to what is downloaded while that is always the highest. */
+function paintScreenChoice() {
+  const custom = $("screen-size").value === "custom";
+  $("screen-choice").disabled = $("highest").checked;
+  $("screen-custom").hidden = !custom;
+  for (const input of $("screen-custom").children) input.disabled = !custom; // a hidden one must not stop the form
+  $("screen-help").textContent = $("highest").checked ? "Not needed while the highest resolution is always downloaded."
+    : `Used to choose the version that fits best. The screen this window is on has ${thisScreen().join(" × ")}. With several screens, choose the largest.`;
+}
+$("highest").addEventListener("change", paintScreenChoice);
+$("screen-size").addEventListener("change", () => {
+  const custom = $("screen-size").value === "custom";
+  if (!custom) [$("screen-width").value, $("screen-height").value] = $("screen-size").value.split("x"); // to start from
+  paintScreenChoice();
+  if (custom) $("screen-width").select();
 });
 $("use-own-folder").addEventListener("click", () => { $("folder-input").value = app.own_folder; });
 $("settings-cancel").addEventListener("click", () => $("settings").close());
 $("settings-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   try {
-    await changeSettings({
-      folder: $("folder-input").value.trim(),
-      screen: [Number($("screen-width").value), Number($("screen-height").value)],
-      highest: $("highest").checked,
-    });
+    const changes = { folder: $("folder-input").value.trim(), highest: $("highest").checked };
+    if (!changes.highest) changes.screen = [Number($("screen-width").value), Number($("screen-height").value)];
+    await changeSettings(changes);
     $("settings").close();
   } catch (error) {
     $("settings-error").textContent = error.message;

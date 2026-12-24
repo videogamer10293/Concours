@@ -10,7 +10,7 @@ Very white backgrounds are set aside for you. Obvious 3D renders can be too, if 
 
 The app keeps your choices, settings and thumbnails in a folder named `data` beside it.
 
-- **Move it:** close the app and move the whole folder, also to another computer. The screen size in Settings comes along, so check it there.
+- **Move it:** close the app and move the whole folder, also to another computer. The screen's resolution in Settings comes along, so check it there.
 - **Update it:** close the app, open the new zip file, and drag its `Car wallpaper picker` folder to where yours is. Choose to replace the files. Do not delete the old folder first, because your choices are in it.
 - **Remove it:** delete the folder. Your approved wallpapers stay, unless you chose to keep them inside it.
 
@@ -72,7 +72,7 @@ You can also use the mouse.
 - **Probably not** is where the filters put wallpapers. Nothing is thrown away, so look here if you think something is missing.
 - **Approved** and **Rejected** let you change your mind. A skipped car is under **Rejected**: approve or reject its photo there, and the others follow after all. Removing an approved wallpaper also deletes the file that the app saved. The app never changes or deletes files that were in the folder before.
 
-The app saves the version that suits your screen best: sharp enough first, then the least cropped. If you would rather always have the most pixels, tick **Always download the highest resolution available** in Settings. The largest size on the site is 3840 × 2160, and not every wallpaper has it. A size shown in yellow means that even the best version is smaller than your screen, so it will look a little soft. You can change the folder and the screen size in **Settings**. The folder is `Car Wallpapers` in your Pictures folder unless you change it. You can also keep it inside the app's own folder. Then it moves along with the app, so point your slideshow at it again after a move.
+The app saves the version that suits your screen best: sharp enough first, then the least cropped. If you would rather always have the most pixels, tick **Always download the highest resolution available** in Settings. The largest size on the site is 3840 × 2160, and not every wallpaper has it. A size shown in yellow means that even the best version is smaller than your screen, so it will look a little soft. You can change the folder in **Settings**, and choose your screen's resolution there or enter another one. That is greyed out while the highest resolution is always downloaded, because it makes no difference to the download then. The folder is `Car Wallpapers` in your Pictures folder unless you change it. You can also keep it inside the app's own folder. Then it moves along with the app, so point your slideshow at it again after a move.
 
 ## Use the folder as a slideshow
 
