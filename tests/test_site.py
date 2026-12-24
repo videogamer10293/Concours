@@ -16,10 +16,11 @@ class ReadingTheSite(unittest.TestCase):
     def test_reads_only_the_desktop_wallpapers_of_a_car_page(self):
         found, = site(car(1, "2026-01-01T00:00:00", wallpapers=2))[0].cars()
         self.assertEqual(found.title, "Car 1 – GT")
-        self.assertEqual([thumb.rsplit("/", 1)[1] for thumb, _ in found.wallpapers], ["1-0.jpg", "1-1.jpg"])
-        self.assertEqual(found.wallpapers[1][1]["3840x2160"],
+        self.assertEqual([thumb.rsplit("/", 1)[1] for _, thumb, _ in found.wallpapers], ["1-0.jpg", "1-1.jpg"])
+        self.assertEqual([photo for photo, _, _ in found.wallpapers], ["wsupercars:Brand/1-0", "wsupercars:Brand/1-1"])
+        self.assertEqual(found.wallpapers[1][2]["3840x2160"],
                          "https://www.wsupercars.com/wallpapers-regular/Brand/1-1-2160.jpg")
-        self.assertEqual(set(found.wallpapers[0][1]), {"1920x1080", "2560x1600", "3840x2160"})
+        self.assertEqual(set(found.wallpapers[0][2]), {"1920x1080", "2560x1600", "3840x2160"})
 
     def test_ignores_pictures_on_other_websites(self):
         client, session = site(car(1, "2026-01-01T00:00:00", wallpapers=1))

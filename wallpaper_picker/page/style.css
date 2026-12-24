@@ -170,24 +170,26 @@ dialog::backdrop { background: rgb(0 0 0 / 0.65); }
 #preview { width: 100vw; height: 100vh; max-width: none; max-height: none; padding: 0; border: 0; border-radius: 0; background: #000; }
 #preview[open] { display: flex; flex-direction: column; }
 
-/* The full-screen view. The thumbnail in the middle has twice the area of the others, so its sides are 1.4142 times as long. */
+/* The full-screen view. The thumbnail in the middle has four times the area of the others, so its sides are twice as long.
+   One thumbnail shows below it, or two where the screen is high enough to keep them near their real height of 244. */
 #roll { position: relative; flex: 1; min-height: 0; overflow: hidden; outline: none; container-type: size; }
 .turning {
   --gap: 18px;
-  --height: min(244px, (50cqh - 3 * var(--gap)) / 2.7071, 40cqw); /* 244 is their real height; less if two do not fit below the middle */
-  --next: calc(1.2071 * var(--height) + var(--gap));
+  --below: 1;
+  --height: min(244px, (50cqh - (var(--below) + 1) * var(--gap)) / (var(--below) + 1), 28cqw);
+  --next: calc(1.5 * var(--height) + var(--gap));
   --step: calc(var(--height) + var(--gap));
   position: absolute;
   top: 50%;
   left: 50%;
-  height: calc(1.4142 * var(--height));
+  height: calc(2 * var(--height));
   aspect-ratio: 390 / 244;
   translate: -50% -50%;
   transform: perspective(1400px) translateY(var(--y)) rotateX(var(--turn)) scale(var(--scale));
   transition: transform 0.18s cubic-bezier(0.2, 0.8, 0.3, 1), opacity 0.18s, border-color 0.18s;
-  --scale: 0.7071;
+  --scale: 0.5;
   overflow: hidden;
-  border: 4px solid transparent;
+  border: 5px solid transparent;
   border-radius: 12px;
   background: var(--panel);
   cursor: pointer;
@@ -196,10 +198,15 @@ dialog::backdrop { background: rgb(0 0 0 / 0.65); }
 .turning[data-place="-1"] { --y: calc(-1 * var(--next)); --turn: 12deg; }
 .turning[data-place="0"] { --y: 0px; --turn: 0deg; --scale: 1; border-color: #9aa1aa; cursor: default; }
 .turning[data-place="1"] { --y: var(--next); --turn: -12deg; }
-.turning[data-place="2"] { --y: calc(var(--next) + var(--step)); --turn: -15deg; }
+.turning[data-place="2"] { --y: calc(var(--next) + var(--step)); --turn: -15deg; opacity: 0; }
+@container (min-height: 1200px) {
+  .turning { --below: 2; }
+  .turning[data-place="2"] { opacity: 1; }
+}
 .turning[data-place="3"] { --y: calc(var(--next) + 2 * var(--step)); --turn: -30deg; opacity: 0; }
 .turning img { display: block; width: 100%; height: 100%; object-fit: cover; transition: opacity 0.18s; }
 .turning .tag { top: 10px; left: 10px; padding: 4px 14px; font-size: 18px; }
+.turning:not([data-place="0"]) .tag { padding: 6px 18px; font-size: 26px; } /* these are shown at half this size */
 .turning[data-decision="approved"]:not([data-place="0"]) { border-color: var(--approve); }
 .turning[data-decision="rejected"]:not([data-place="0"]) img { opacity: 0.35; }
 .turning[data-decision="approved"] .tag { color: var(--approve); }
@@ -211,13 +218,13 @@ dialog::backdrop { background: rgb(0 0 0 / 0.65); }
 #settings { width: min(560px, calc(100vw - 32px)); padding: 22px; }
 #settings-form { display: grid; gap: 8px; }
 #settings-form h2 { margin-bottom: 6px; font-size: 18px; }
-#settings-form .quiet { margin-bottom: 12px; }
+#settings-form p.quiet { margin-bottom: 12px; }
 #settings-form input:not([type="checkbox"]) { cursor: text; }
 .check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .screen { display: flex; align-items: center; gap: 8px; }
 .screen input { width: 110px; }
 #settings-error { color: var(--reject); }
-.buttons { display: flex; justify-content: flex-end; gap: 10px; margin-top: 6px; }
+.buttons { align-items: center; display: flex; justify-content: flex-end; gap: 10px; margin-top: 6px; }
 
 #toast {
   position: fixed;
@@ -234,3 +241,5 @@ dialog::backdrop { background: rgb(0 0 0 / 0.65); }
 #toast:empty { display: none; }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+#version { margin-right: auto; }

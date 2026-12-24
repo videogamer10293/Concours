@@ -274,7 +274,7 @@ function paint() {
 /** How far the filters are, and why they are not doing anything when they rest. */
 function paintFiltering() {
   const { counts, filtering, ahead, settings, model } = app;
-  const { review, checked, white, renders } = counts;
+  const { review, checked, white, renders, copies } = counts;
   const waiting = filtering === "working" && (model.state === "starting" || app.trouble);
   $("filtering").classList.toggle("working", filtering === "working" && !waiting);
   $("ready").max = ahead;
@@ -288,6 +288,7 @@ function paintFiltering() {
   const found = [];
   if (settings.hide_white) found.push(`${white} with a very white background`);
   if (settings.hide_renders) found.push(`${renders} that ${renders === 1 ? "looks like a render" : "look like renders"}`);
+  if (copies) found.push(`${copies} ${copies === 1 ? "duplicate" : "duplicates"}`);
   $("filter-found").textContent = found.length ? `${checked} checked so far. Set aside: ${found.join(", ")}.` : `${checked} loaded so far.`;
 }
 
@@ -420,6 +421,7 @@ $("open-settings").addEventListener("click", () => {
   [$("screen-width").value, $("screen-height").value] = app.settings.screen || ["", ""];
   $("highest").checked = app.settings.highest;
   $("settings-error").textContent = "";
+  $("version").textContent = `Version ${app.version}`;
   $("settings").showModal();
 });
 $("settings-cancel").addEventListener("click", () => $("settings").close());

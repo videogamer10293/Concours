@@ -3,13 +3,14 @@ import time
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
+from unittest import mock
 
 from PIL import Image
 
-from tests.fake_site import DARK, FERRARI, PORSCHE, FakeSession, car, picture
+from tests.fake_site import FERRARI, PORSCHE, FakeSession, car, photo, picture
 from wallpaper_picker import picker as picker_module
 from wallpaper_picker.filters import is_very_white
-from wallpaper_picker.picker import AHEAD, BATCH, UNATTENDED, Picker
+from wallpaper_picker.picker import AHEAD, BATCH, Picker
 from wallpaper_picker.render_check import ModelError
 from wallpaper_picker.wsupercars import Site, SiteError
 
@@ -88,10 +89,11 @@ class UsingTheSiteResponsibly(PickerTest):
         self.assertEqual(self.session.repeated("/thumbnails/"), [])
 
     def test_stops_looking_when_everything_is_filtered_out_and_nobody_is_there(self):
-        self.make(*[car(n, date, white=range(3)) for n, date in enumerate(dates(300), 1)])
+        self.enterContext(mock.patch.object(picker_module, "UNATTENDED", 60))
+        self.make(*[car(n, date, white=range(3)) for n, date in enumerate(dates(100), 1)])
         self.work()
         self.assertEqual(self.picker.state()["loading"], "paused")
-        self.assertLessEqual(len(self.session.asked), UNATTENDED + 5)
+        self.assertLessEqual(len(self.session.asked), 60 + 5)
         before = len(self.session.asked)
         self.picker.carry_on()
         self.work()
@@ -205,7 +207,7 @@ class SavingWallpapers(PickerTest):
     def test_a_wallpaper_the_user_already_had_is_neither_doubled_nor_deleted(self):
         self.make(car(1, "2026-01-01T00:00:00"))
         self.folder.mkdir(parents=True)
-        (self.folder / "1-0-2160.jpg").write_bytes(DARK)
+        (self.folder / "1-0-2160.jpg").write_bytes(photo(1, 0))
         self.work()
         wallpaper = self.approve_first()
         self.work()
@@ -288,7 +290,7 @@ class FilterProgress(PickerTest):
         state = self.picker.state()
         counts = state["counts"]
         self.assertEqual((state["filtering"], counts["review"], counts["renders"]), ("resting", AHEAD, 2))
-        self.assertEqual(counts["checked"], counts["review"] + counts["white"] + counts["renders"])
+        self.assertEqual(counts["checked"], counts["review"] + counts["white"] + counts["renders"] + counts["copies"])
         self.picker.decide({self.review(1)[0]["id"]: "rejected"})
         self.assertEqual(self.picker.state()["filtering"], "working", "a decision makes room for the next one")
         self.assertEqual(self.picker.state()["counts"]["checked"], counts["checked"], "decided ones still count as checked")

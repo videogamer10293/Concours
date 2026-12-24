@@ -9,7 +9,7 @@ from pathlib import Path
 
 import requests
 
-from tests.fake_site import DARK, FakeSession, car
+from tests.fake_site import DARK, FakeSession, car, photo
 from wallpaper_picker.picker import Picker
 from wallpaper_picker.render_check import ModelError, RenderCheck
 from wallpaper_picker.server import Server
@@ -39,7 +39,7 @@ class TheLocalServer(unittest.TestCase):
             self.assertEqual(self.get(path).status_code, 200)
         cards = self.get("/api/cards?view=review&limit=24").json()
         self.assertEqual(len(cards), 3)
-        self.assertEqual(self.get(f"/thumb/{cards[0]['id']}").content, DARK)
+        self.assertEqual(self.get(f"/thumb/{cards[0]['id']}").content, photo(1, 0))
         self.assertEqual(self.get("/api/state").json()["counts"]["review"], 3)
 
     def test_records_decisions(self):

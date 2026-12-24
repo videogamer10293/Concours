@@ -14,15 +14,18 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from html.parser import HTMLParser
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 from urllib.robotparser import RobotFileParser
 
 import requests
 
+from . import __version__
+
+NAME = "wsupercars"  # the first part of the ID of every photo from this website
 BASE = "https://www.wsupercars.com"
 API = BASE + "/wp-json/wp/v2"
 HOSTS = {"www.wsupercars.com", "wsupercars.com"}
-USER_AGENT = "wallpaper-picker/0.1"
+USER_AGENT = f"wallpaper-picker/{__version__}"
 PAUSE = 0.25  # seconds of quiet after every request
 CARS_PER_PAGE = 10
 DAY = 24 * 60 * 60
@@ -45,7 +48,7 @@ class Car:
     title: str
     link: str
     brands: list[int]
-    wallpapers: list[tuple[str, dict[str, str]]]  # (thumbnail address, {"3840x2160": address})
+    wallpapers: list[tuple[str, str, dict[str, str]]]  # (photo ID, thumbnail address, {"3840x2160": address})
 
 
 class Site:
@@ -214,12 +217,20 @@ class _DesktopWallpapers(HTMLParser):
                 self.sizes[size] = picture
 
 
+def photo_id(thumb: str) -> str:
+    """The ID of a photo: the website, and the name that the website itself uses. It stays the same if addresses change.
+
+    For example wsupercars:Ferrari/2026-Ferrari-CZ26-001. Another website would start with its own name.
+    """
+    return f"{NAME}:{unquote(urlsplit(thumb).path).partition('/thumbnails/')[2].rsplit('.', 1)[0]}"
+
+
 def _car(post: dict) -> Car:
     page = _DesktopWallpapers()
     page.feed(post["content"]["rendered"])
     return Car(
         id=post["id"], date=post["date"], title=html.unescape(post["title"]["rendered"]), link=post["link"],
-        brands=post["categories"], wallpapers=[(thumb, sizes) for thumb, sizes in page.found if sizes],
+        brands=post["categories"], wallpapers=[(photo_id(thumb), thumb, sizes) for thumb, sizes in page.found if sizes],
     )
 
 

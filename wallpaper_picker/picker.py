@@ -13,6 +13,7 @@ from urllib.parse import unquote, urlsplit
 
 from PIL import Image
 
+from . import __version__, looks
 from .filters import is_very_white
 from .library import ALL_BRANDS, Library
 from .render_check import ModelError, RenderCheck
@@ -26,6 +27,8 @@ BRANDS_AFTER = 30 * DAY
 TRIES = 3
 VIEWS = ("review", "hidden", "approved", "rejected")
 DECISIONS = ("new", "approved", "rejected")
+COPIES = {"approved": "Same photo as one you approved", "rejected": "Same photo as one you rejected",
+          "new": "Same photo as another one"}
 
 
 class Picker:
@@ -33,6 +36,7 @@ class Picker:
         self.thumbs = data / "thumbs"
         self.thumbs.mkdir(parents=True, exist_ok=True)
         self.library = Library(data / "library.db")
+        self.looks = {wallpaper: looks.from_text(look) for wallpaper, look in self.library.looks().items()}
         self.site = site
         self.render_check = render_check
         self.default_folder = default_folder
@@ -85,6 +89,7 @@ class Picker:
             "batch": BATCH,
             "ahead": AHEAD,
             "unattended": UNATTENDED,
+            "version": __version__,
         }
 
     def _filtering(self, counts: dict) -> str:
@@ -103,7 +108,8 @@ class Picker:
             size = _saved_size(w) or best_first(w["sizes"], screen, settings["highest"])[0]
             reason = None
             if view == "hidden":
-                reason = "White background" if w["white"] and settings["hide_white"] else "Looks like a render"
+                reason = (COPIES[w["copy_of"]] if w["same_as"] else
+                          "White background" if w["white"] and settings["hide_white"] else "Looks like a render")
             cards.append({
                 "id": w["id"], "title": w["title"], "link": w["link"], "decision": w["decision"], "reason": reason,
                 "size": size, "small": sharpness(size, screen) < 1, "saved": bool(w["file"]), "problem": w["problem"],
@@ -197,7 +203,7 @@ class Picker:
 
     def step(self) -> bool:
         """Do the next useful thing, at most one request to the site. False if there is nothing to do."""
-        if self._score_one():
+        if self._recognise_one() or self._score_one():
             return True
         brand = self.library.settings()["brand"]
         if self._refresh_lists(brand):
@@ -205,6 +211,22 @@ class Picker:
         counts = self.library.counts(self.model_in_use)
         ahead = counts["review"] + counts["unscored"]
         return (ahead < BATCH and self._load(brand)) or self._save_one() or (ahead < AHEAD and self._load(brand))
+
+    def _recognise_one(self) -> bool:
+        """Take the fingerprint of a new thumbnail, and look for the same photo among all earlier ones."""
+        wallpaper = self.library.next_without_look()
+        if not wallpaper:
+            return False
+        number = wallpaper["id"]
+        picture = self._thumbnail_picture(number)
+        look = looks.fingerprint(picture) if picture else []
+        same = next((other for other, known in self.looks.items() if other != number and look and known
+                     and looks.could_match(look, known) and (first := self._thumbnail_picture(other))
+                     and looks.is_same(picture, look, first, known)), None)
+        self.library.set_look(number, looks.to_text(look), same)
+        if same is None:
+            self.looks[number] = look
+        return True
 
     def _score_one(self) -> bool:
         if not self.model_in_use or self.render_check.refresh() != "on":
@@ -293,6 +315,12 @@ class Picker:
     def _failed_too_often(self, wallpaper: int) -> bool:
         self.failures[wallpaper] += 1
         return self.failures[wallpaper] >= TRIES
+
+    def _thumbnail_picture(self, wallpaper: int) -> Image.Image | None:
+        try:
+            return _open(self._thumbnail_file(wallpaper).read_bytes())
+        except OSError:
+            return None
 
     def _thumbnail_file(self, wallpaper: int) -> Path:
         return self.thumbs / f"{int(wallpaper)}.jpg"

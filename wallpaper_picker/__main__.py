@@ -19,8 +19,18 @@ from .render_check import RenderCheck
 from .server import NAME, Server
 from .wsupercars import Site
 
-ROOT = Path(__file__).resolve().parent.parent
+PACKAGED = getattr(sys, "frozen", False)  # the version that needs no Python, see package.py
 CLOSING = 20  # seconds that a copy which was just closed may need to finish
+
+
+def _home() -> Path:
+    """Where the data and model folders are. The package keeps them apart, so that a new version finds them again."""
+    if not PACKAGED:
+        return Path(__file__).resolve().parent.parent
+    return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / window.TITLE
+
+
+HOME = _home()
 
 
 def main() -> None:
@@ -28,7 +38,7 @@ def main() -> None:
     options.add_argument("--browser", action="store_true", help="use your browser instead of the app's own window")
     options.add_argument("--no-browser", action="store_true", help="only serve the page: no window and no browser")
     options.add_argument("--port", type=int, default=8765, help="where the page is served (default: 8765)")
-    options.add_argument("--data", type=Path, default=ROOT / "data", help="where the app keeps its own files")
+    options.add_argument("--data", type=Path, default=HOME / "data", help="where the app keeps its own files")
     chosen = options.parse_args()
     own_window = not (chosen.browser or chosen.no_browser)
     data = chosen.data.resolve()
@@ -48,7 +58,7 @@ def run(port: int, data: Path, own_window: bool, open_browser: bool) -> None:
     server = _server(port, own_window, open_browser)
     if not server:
         return
-    server.picker = Picker(data, Site(), RenderCheck(ROOT / "model", data / "model.log"),
+    server.picker = Picker(data, Site(), RenderCheck(HOME / "model", data / "model.log"),
                            default_folder=_pictures() / "Car Wallpapers")
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
@@ -58,8 +68,10 @@ def run(port: int, data: Path, own_window: bool, open_browser: bool) -> None:
                 return window.show(server)
             except window.NoWindow as problem:
                 if sys.platform == "win32":
-                    return window.tell(f"{problem}\n\nTo use your browser instead, open a terminal in {ROOT} "
-                                       "and enter: .\\start.bat --browser")
+                    if not PACKAGED:
+                        problem = (f"{problem}\n\nTo use your browser instead, open a terminal in {HOME} "
+                                   "and enter: .\\start.bat --browser")
+                    return window.tell(str(problem))
                 print(f"{problem}\nUsing your browser instead.")
                 open_browser = True
         print(f"Car wallpaper picker is running at {server.address}\nPress Ctrl+C to stop it.", flush=True)

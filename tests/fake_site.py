@@ -5,6 +5,7 @@ import json
 import random
 import re
 from collections import Counter
+from functools import lru_cache
 
 import requests
 from PIL import Image, ImageDraw
@@ -24,11 +25,35 @@ def picture(background, size=(390, 244), car=(150, 20, 20)) -> bytes:
     return out.getvalue()
 
 
-DARK, WHITE = picture((40, 45, 50)), picture((250, 250, 250))
+DARK = picture((40, 45, 50))
 
 
-def car(number, date, brand=FERRARI, wallpapers=3, white=(), sizes=SIZES):
-    return {"id": number, "date": date, "brand": brand, "wallpapers": wallpapers, "white": set(white), "sizes": sizes}
+@lru_cache(maxsize=None)
+def photo(number, position, size=(390, 244), quality=90) -> bytes:
+    """A picture that looks different for every wallpaper."""
+    blocks = Image.new("RGB", (8, 5))
+    blocks.putdata([tuple(random.Random(f"{number}-{position}-{n}").choices(range(10, 190), k=3)) for n in range(40)])
+    out = io.BytesIO()
+    blocks.resize(size, Image.BICUBIC).save(out, "JPEG", quality=quality)
+    return out.getvalue()
+
+
+@lru_cache(maxsize=None)
+def white_photo(number, position) -> bytes:
+    image = Image.new("RGB", (390, 244), (250, 250, 250))
+    place = random.Random(f"{number}-{position}")
+    car_size = place.randrange(110, 180), place.randrange(50, 100)
+    corner = place.randrange(45, 345 - car_size[0]), place.randrange(35, 210 - car_size[1])
+    image.paste(Image.open(io.BytesIO(photo(number, position))).resize(car_size), corner)
+    out = io.BytesIO()
+    image.save(out, "JPEG", quality=90)
+    return out.getvalue()
+
+
+def car(number, date, brand=FERRARI, wallpapers=3, white=(), sizes=SIZES, copies=None):
+    """`copies` says which wallpapers show the photo of another one: {position: (car number, position)}."""
+    return {"id": number, "date": date, "brand": brand, "wallpapers": wallpapers, "white": set(white), "sizes": sizes,
+            "copies": copies or {}}
 
 
 class FakeSession:
@@ -66,7 +91,12 @@ class FakeSession:
             else:
                 number, position = map(int, re.findall(r"\d+", url.rsplit("/", 1)[1])[:2])
                 found = next(c for c in self.cars if c["id"] == number)
-                body = WHITE if position in found["white"] else DARK
+                if position in found["white"]:
+                    body = white_photo(number, position)
+                elif position in found["copies"]:  # the same photo, but not the same file
+                    body = photo(*found["copies"][position], size=(300, 188), quality=70)
+                else:
+                    body = photo(number, position)
         reply = requests.Response()
         reply.status_code, reply._content, reply.url = status, body, url
         reply.headers.update(headers)

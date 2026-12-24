@@ -6,15 +6,17 @@ Very white backgrounds are set aside for you. Obvious 3D renders can be too, if 
 
 ## Start it
 
-You need [Python](https://www.python.org/downloads/) 3.9 or newer.
+**Windows, without Python:** download the zip file from the [latest release](https://github.com/videogamer10293/car-wallpaper-downloader/releases/latest), unpack it and open `Car wallpaper picker.exe`. Windows may warn about an unknown publisher, because the app is not signed.
 
-**Windows:** double-click `start.bat`. The first start sets everything up in a terminal, which takes about a minute, and then opens the app in its own window. It also adds a **Car wallpaper picker** shortcut to this folder. Use that from then on, and no terminal appears. You can copy the shortcut to your desktop. If you move this folder, run `start.bat` once more to renew it.
+**From this folder:** you need [Python](https://www.python.org/downloads/) 3.9 or newer.
+
+On Windows, double-click `start.bat`. The first start sets everything up in a terminal, which takes about a minute, and then opens the app in its own window. It also adds a **Car wallpaper picker** shortcut to this folder. Use that from then on, and no terminal appears. You can copy the shortcut to your desktop. If you move this folder, run `start.bat` once more to renew it.
 
 Close the window to stop the app, including the model. Approved wallpapers that were not saved yet are saved the next time you open it.
 
 The window uses Microsoft Edge WebView2, which most Windows 10 and 11 computers already have. If you prefer your browser, run `.\start.bat --browser` in a terminal.
 
-**macOS and Linux:** this should work, but has only been tested on Windows 10.
+On macOS and Linux this should work, but has only been tested on Windows 10.
 
 ```
 python3 -m venv .venv
@@ -36,7 +38,7 @@ If no window can be opened there, the app uses your browser.
 | Arrow keys | Move around |
 | `F11` | Full screen on or off (in the app's own window) |
 
-The full-screen view works like a card file. The wallpaper to decide about is in the middle at twice the area of a thumbnail, the one before it is above with your decision, and the next two are below. The arrow keys do more there:
+The full-screen view works like a card file. The wallpaper to decide about is in the middle at four times the area of a thumbnail, the one before it is above with your decision, and the next two are below. On smaller screens only one is below. The arrow keys do more there:
 
 | Key | What it does |
 | --- | --- |
@@ -65,6 +67,14 @@ The app saves the version that suits your screen best: sharp enough first, then 
 
 New wallpapers join the slideshow as you approve them. They all go straight into the one folder, because the Windows 10 slideshow ignores subfolders.
 
+## Duplicates
+
+You should never have to decide about the same photo twice. Each new thumbnail is compared with all earlier ones, on your computer. If it is the same photo, in another size, crop or brightness, it goes to **Probably not** and says what you decided about the first one.
+
+This was measured on 479 thumbnails. None of the 114,000 pairs of different photos were confused, not even the same car in the same studio with its doors open and closed. Of the copies that were made smaller, cropped, zoomed or brightened, over 99% were recognised. A copy with a solid mark pasted into a corner was recognised in a little over half of the cases, and a very wide crop (21:9) almost never. Those are shown again, because hiding a photo you have never seen would be worse.
+
+Every photo also has an ID that starts with the website it is from, such as `wsupercars:Ferrari/2026-Ferrari-CZ26-001`. So photos from other websites can be added later without mixing them up.
+
 ## The two filters
 
 Both look only at the small thumbnail that the page shows you anyway. They were checked on 165 wallpapers that had been labelled by eye. Three newer models (Qwen3.5-9B, Gemma 4 12B and Qwen3.8-27B) were tried on the same wallpapers and did worse than the one suggested below.
@@ -81,7 +91,7 @@ Some manufacturer pictures are so polished that nobody can tell from a thumbnail
 You need about 7 GB of free disk space and a graphics card with about 7 GB of free memory.
 
 1. Get [llama.cpp](https://github.com/ggml-org/llama.cpp), the program that runs the model. On Windows use `winget install llama.cpp`, on macOS or Linux `brew install llama.cpp`. Or unpack one of its releases into the `model` folder from step 2.
-2. Download these two files from [Qwen3-VL-8B-Instruct-GGUF](https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF) into a folder named `model`, next to this file:
+2. Download these two files from [Qwen3-VL-8B-Instruct-GGUF](https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF) into a folder named `model`, next to this file (in the version without Python: `%LOCALAPPDATA%\Car wallpaper picker\model`):
    - `Qwen3VL-8B-Instruct-Q4_K_M.gguf` (5.0 GB)
    - `mmproj-Qwen3VL-8B-Instruct-F16.gguf` (1.2 GB)
 3. Tick **Hide obvious renders** on the page.
@@ -103,7 +113,7 @@ The wallpapers are free for personal use only, so please do not publish the ones
 
 ## Your data
 
-The `data` folder holds your choices, your settings, the thumbnails and `app.log`, where errors are written. Delete it to start over. Approved wallpapers stay in their own folder.
+The `data` folder (in the version without Python: `%LOCALAPPDATA%\Car wallpaper picker\data`) holds your choices, your settings, the thumbnails and `app.log`, where errors are written. Delete it to start over. Approved wallpapers stay in their own folder. When a new version changes how the library is stored, it first keeps a copy named `library-before-upgrade.db`.
 
 `.\start.bat --help` lists a few options, such as using another port.
 
@@ -114,6 +124,14 @@ The `data` folder holds your choices, your settings, the thumbnails and `app.log
 ```
 
 The tests need Python 3.11 or newer. They use a stand-in for the website and never contact the real one.
+
+## Make a release
+
+Every version with a main new feature gets a package.
+
+1. Raise `__version__` in `wallpaper_picker/__init__.py`, run the tests and commit.
+2. Run `python -m pip install -r requirements.txt pyinstaller` once, in an environment of its own, and then `python package.py`. It makes `dist/car-wallpaper-picker-<version>-windows.zip`.
+3. Open the app from `dist` to check it. Then tag the commit `v<version>`, push it, and add the zip file to a GitHub release.
 
 ## Credits
 
