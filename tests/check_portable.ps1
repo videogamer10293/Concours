@@ -61,7 +61,9 @@ Check "and nowhere else" ((Test-Path $apart) -eq $wasThere)
 Set-Folder $state.own_folder
 Check "closes" (Close-App)
 
-Move-Item "$first\$name" $second
+for ($i = 0; Test-Path "$first\$name"; $i++) {  # a virus scanner may still be reading the new files
+    try { Move-Item "$first\$name" $second } catch { if ($i -ge 20) { throw }; Start-Sleep 1 }
+}
 $program = "$second\$name\$name.exe"
 $state = Open $options
 Check "opens after it was moved" ($state.version -eq $version)
