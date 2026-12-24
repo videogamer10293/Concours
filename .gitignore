@@ -1,0 +1,16 @@
+# Python
+.venv/
+__pycache__/
+
+# The shortcut that start.bat makes for this computer
+*.lnk
+
+# Your own library: decisions, thumbnails and settings
+data/
+
+# The optional model (several GB)
+model/
+
+# Packages made by package.py
+build/
+dist/

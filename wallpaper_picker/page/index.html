@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Car wallpaper picker</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body data-view="review">
+  <header>
+    <h1>Car wallpaper picker</h1>
+    <nav id="views" aria-label="Lists">
+      <button type="button" data-view="review">Review</button>
+      <button type="button" data-view="hidden">Probably not <span class="count"></span></button>
+      <button type="button" data-view="approved">Approved <span class="count"></span></button>
+      <button type="button" data-view="rejected">Rejected <span class="count"></span></button>
+    </nav>
+    <button type="button" id="open-settings">Settings</button>
+  </header>
+
+  <section class="tools for-review" aria-label="What to show">
+    <label>Brand <select id="brand"><option value="0">All brands, newest first</option></select></label>
+    <label><input type="checkbox" id="hide-white"> Hide very white backgrounds</label>
+    <label><input type="checkbox" id="hide-renders"> Hide obvious renders <span class="quiet">(optional, uses a model on this PC)</span></label>
+    <span id="model" class="quiet" role="status"></span>
+  </section>
+  <section class="tools for-review" id="filtering" aria-label="Progress of the filters">
+    <progress id="ready" value="0" max="1" aria-label="Wallpapers ready to review"></progress>
+    <span id="filter-text"></span>
+    <span id="filter-found" class="quiet"></span>
+  </section>
+  <section class="tools for-approved" aria-label="Approved wallpapers">
+    <span>Saved in <span id="folder"></span><span id="for-screen"></span></span>
+    <button type="button" id="open-folder">Open folder</button>
+    <button type="button" id="retry" hidden>Try failed downloads again</button>
+  </section>
+  <p id="trouble" role="status" hidden></p>
+
+  <main id="grid" aria-label="Wallpapers"></main>
+  <div id="end">
+    <p id="end-text" role="status"></p>
+    <button type="button" id="end-button" hidden></button>
+  </div>
+
+  <footer>
+    <p class="keys">
+      <span><kbd>A</kbd> approve</span>
+      <span><kbd>X</kbd> reject</span>
+      <span><kbd>Space</kbd> one at a time</span>
+      <span><kbd>U</kbd> undo</span>
+      <span class="for-review"><kbd>N</kbd> next page</span>
+      <span><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> move</span>
+      <span class="for-window" hidden><kbd>F11</kbd> full screen</span>
+    </p>
+    <button type="button" id="next" class="main for-review"></button>
+  </footer>
+
+  <template id="card">
+    <article class="card" tabindex="-1">
+      <div class="shot">
+        <img alt="">
+        <span class="tag"></span>
+        <div class="actions">
+          <button type="button" class="approve">Approve</button>
+          <button type="button" class="reject">Reject</button>
+        </div>
+      </div>
+      <div class="caption">
+        <a target="_blank" rel="noopener noreferrer" title="Open this car on wsupercars.com"></a>
+        <span class="size"></span>
+      </div>
+    </article>
+  </template>
+
+  <template id="turning">
+    <div class="turning">
+      <img alt="" decoding="sync" draggable="false">
+      <span class="tag"></span>
+    </div>
+  </template>
+
+  <dialog id="preview" aria-label="One wallpaper at a time">
+    <div id="roll" tabindex="-1"></div>
+    <div class="preview-bar">
+      <p id="preview-title" role="status"></p>
+      <p class="keys">
+        <span><kbd>←</kbd> back</span>
+        <span><kbd>→</kbd> forward</span>
+        <span><kbd>U</kbd> undo</span>
+        <span><kbd>Space</kbd> close</span>
+        <span class="for-window" hidden><kbd>F11</kbd> full screen</span>
+      </p>
+      <button type="button" id="preview-approve" class="approve"><kbd>↑</kbd> Approve</button>
+      <button type="button" id="preview-reject" class="reject"><kbd>↓</kbd> Reject</button>
+      <button type="button" id="preview-close">Close</button>
+    </div>
+  </dialog>
+
+  <dialog id="settings" aria-labelledby="settings-title">
+    <form id="settings-form">
+      <h2 id="settings-title">Settings</h2>
+      <label for="folder-input">Folder for approved wallpapers</label>
+      <input id="folder-input" type="text" required spellcheck="false" autocomplete="off">
+      <p class="quiet">Point your desktop slideshow at this folder. Wallpapers that are already saved stay where they are.</p>
+      <span id="screen-label">Your screen, in pixels</span>
+      <div class="screen" role="group" aria-labelledby="screen-label">
+        <input id="screen-width" type="number" min="300" max="20000" required aria-label="Width"> ×
+        <input id="screen-height" type="number" min="300" max="20000" required aria-label="Height">
+      </div>
+      <p class="quiet">Used to choose the version that fits best: sharp enough, and cropped as little as possible. With several screens, enter the largest.</p>
+      <label class="check"><input id="highest" type="checkbox"> Always download the highest resolution available</label>
+      <p class="quiet">The files are larger and may be cropped more on your screen. Wallpapers that are already saved do not change.</p>
+      <p id="settings-error" role="alert"></p>
+      <div class="buttons">
+        <button type="button" id="settings-cancel">Cancel</button>
+        <button type="submit" class="main">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" role="status"></div>
+</body>
+</html>

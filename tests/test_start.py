@@ -1,0 +1,81 @@
+import os
+import subprocess
+import sys
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from unittest import mock
+
+from wallpaper_picker import __main__ as start, render_check, window
+from wallpaper_picker.server import Server
+
+
+class SomethingElse(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+class StartingTheApp(unittest.TestCase):
+    def setUp(self):
+        self.told = self.enterContext(mock.patch.object(window, "tell"))  # a real message box would wait for a click
+
+    def occupy(self, server):
+        threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
+        self.addCleanup(lambda: (server.shutdown(), server.server_close()))
+        return server.server_port
+
+    def test_a_second_start_shows_the_window_that_is_open(self):
+        port = self.occupy(Server(0))
+        with mock.patch.object(window, "bring_to_front", side_effect=[False, True]) as shown, \
+                mock.patch("webbrowser.open") as browser:
+            self.assertIsNone(start._server(port, own_window=True, open_browser=False))
+        self.assertEqual(shown.call_count, 2)  # the first time it was still opening
+        browser.assert_not_called()
+
+    def test_a_second_start_uses_the_browser_if_there_is_no_window(self):
+        port = self.occupy(Server(0))
+        with mock.patch.object(window, "bring_to_front", return_value=False), \
+                mock.patch.object(start, "CLOSING", 0), mock.patch("webbrowser.open") as browser:
+            self.assertIsNone(start._server(port, own_window=True, open_browser=False))
+        browser.assert_called_once_with(f"http://127.0.0.1:{port}")
+
+    def test_waits_for_a_copy_that_is_closing(self):
+        old = Server(0)
+        threading.Thread(target=old.serve_forever, args=(0.05,), daemon=True).start()
+        threading.Timer(0.5, lambda: (old.shutdown(), old.server_close())).start()
+        with mock.patch.object(window, "bring_to_front", return_value=False):
+            new = start._server(old.server_port, own_window=True, open_browser=False)
+        self.addCleanup(new.server_close)
+        self.assertEqual(new.server_port, old.server_port)
+        self.told.assert_not_called()
+
+    def test_says_when_another_program_uses_the_port(self):
+        port = self.occupy(HTTPServer(("127.0.0.1", 0), SomethingElse))
+        self.assertIsNone(start._server(port, own_window=True, open_browser=False))
+        self.assertIn("used by another program", self.told.call_args[0][0])
+
+
+@unittest.skipUnless(os.name == "nt", "uses a feature of Windows")
+class TheModelOnWindows(unittest.TestCase):
+    def test_ends_when_the_app_is_ended_by_force(self):
+        code = ("import subprocess, sys, time; from wallpaper_picker.render_check import _end_with_the_app; "
+                "model = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
+                "_end_with_the_app(model); print(model.pid, flush=True); time.sleep(60)")
+        app = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True,
+                               cwd=Path(render_check.__file__).parent.parent)
+        self.addCleanup(app.stdout.close)
+        model = int(app.stdout.readline())
+        self.assertTrue(_runs(model))
+        app.kill()
+        app.wait(10)
+        end = time.monotonic() + 10
+        while _runs(model) and time.monotonic() < end:
+            time.sleep(0.1)
+        self.assertFalse(_runs(model))
+
+
+def _runs(process: int) -> bool:
+    found = subprocess.run(["tasklist", "/FI", f"PID eq {process}", "/NH"], capture_output=True, text=True).stdout
+    return str(process) in found

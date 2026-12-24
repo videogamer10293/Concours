@@ -1,0 +1,510 @@
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+const inPages = () => view === "review" || view === "hidden"; // worked through one page at a time
+
+let view = "review";
+let app = null;      // the latest /api/state
+let cards = [];      // what is on the page: {data, node}
+let current = 0;     // the card that the keys act on
+let listed = 60;     // how many approved or rejected wallpapers to list
+let round = 0;       // goes up when the page is emptied, so late answers can be ignored
+let updating = false;
+let focusFirst = false;
+let changes = 0;     // goes up with every decision, so lists fetched before it can be ignored
+let sending = Promise.resolve(); // decisions reach the app in the order they were made
+const undoable = []; // earlier decisions, newest last: [{id: decision, ...}, ...]
+const LOOK_AHEAD = 10; // wallpapers to have ready after the one that is open in the full-screen view
+
+// ---------- Talking to the app ----------
+
+async function ask(path, body) {
+  const message = body && {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  };
+  let reply;
+  try {
+    reply = await fetch(path, message);
+  } catch {
+    throw new Error("The app is not running. Start it again and this page will continue.");
+  }
+  const answer = await reply.json();
+  if (!reply.ok) throw new Error(answer.error);
+  return answer;
+}
+
+async function update() {
+  if (updating) return;
+  updating = true;
+  const thisRound = round;
+  try {
+    app = await ask("/api/state");
+    if (!app.settings.screen) await setScreen();
+    let wanted = inPages() ? app.batch : listed;
+    if ($("preview").open) wanted = Math.max(wanted, current + 1 + LOOK_AHEAD); // the full-screen view does not stop at the end of a page
+    if (cards.length < wanted || cards.some(isSaving)) {
+      const asOf = changes;
+      const found = await ask(`/api/cards?view=${view}&limit=${wanted}`);
+      if (thisRound === round && asOf === changes) merge(found, wanted);
+      if (inPages() && cards.some(isSaving)) { // these are no longer on the list that this page shows
+        const approved = await ask(`/api/cards?view=approved&limit=${cards.length}`);
+        if (thisRound === round && asOf === changes) merge(approved, 0);
+      }
+    }
+    if (thisRound === round) paint();
+  } catch (error) {
+    showTrouble(error.message);
+  } finally {
+    updating = false;
+  }
+  if (thisRound !== round) update(); // the page was emptied meanwhile
+}
+
+function merge(found, wanted) {
+  const shown = new Map(cards.map((card) => [card.data.id, card]));
+  for (const data of found) {
+    const card = shown.get(data.id);
+    if (card) {
+      Object.assign(card.data, data);
+      paintCard(card);
+    } else if (cards.length < wanted) {
+      addCard(data);
+    }
+  }
+}
+
+async function setScreen() {
+  const pixels = [screen.width, screen.height].map((side) => Math.round(side * devicePixelRatio));
+  app = await ask("/api/settings", { screen: pixels });
+}
+
+async function changeSettings(changes) {
+  app = await ask("/api/settings", changes);
+  emptyPage();
+}
+
+// ---------- Decisions ----------
+
+async function decide(targets, decision) {
+  const changed = targets.filter(({ data }) => data.decision !== decision);
+  if (!changed.length) return;
+  const before = Object.fromEntries(changed.map(({ data }) => [data.id, data.decision]));
+  undoable.push(before);
+  try {
+    await send(Object.fromEntries(changed.map(({ data }) => [data.id, decision])));
+  } catch (error) {
+    undoable.splice(undoable.indexOf(before), 1);
+    throw error;
+  }
+}
+
+/** Show decisions at once, then tell the app. If that fails, show again what was there before. */
+async function send(decisions) {
+  const affected = cards.filter(({ data }) => data.id in decisions).map((card) => [card, { ...card.data }]);
+  for (const [card] of affected) {
+    Object.assign(card.data, { decision: decisions[card.data.id], saved: false, problem: null });
+    paintCard(card);
+  }
+  changes += 1;
+  const sent = sending.then(() => ask("/api/decide", { decisions }));
+  sending = sent.catch(() => {});
+  try {
+    const answer = await sent;
+    if (answer.messages.length) say(answer.messages.join(" "));
+  } catch (error) {
+    for (const [card, data] of affected) {
+      Object.assign(card.data, data);
+      paintCard(card);
+    }
+    if ($("preview").open) paintPreview();
+    throw error;
+  } finally {
+    changes += 1;
+  }
+  update();
+}
+
+async function decideCurrent(decision) {
+  if (!cards.length) return;
+  const decided = decide([cards[current]], decision); // move on without waiting, so that a quick next key means the next wallpaper
+  const later = cards.findIndex(({ data }, index) => index > current && data.decision === "new");
+  if (later >= 0) moveTo(later);
+  else if (!inPages() && current + 1 < cards.length) moveTo(current + 1);
+  else if ($("preview").open) {
+    paintPreview();
+    say("That was the last one that is ready.");
+  } else if (cards.every(({ data }) => data.decision !== "new")) $("next").focus();
+  await decided;
+}
+
+async function undo() {
+  const last = undoable.pop();
+  if (!last) return say("There is nothing to undo.");
+  const sent = send(last);
+  const index = cards.findIndex(({ data }) => data.id in last);
+  if (index >= 0) moveTo(index);
+  try {
+    await sent;
+  } catch (error) {
+    undoable.push(last);
+    throw error;
+  }
+  if (index < 0) emptyPage(); // it comes back at the top of the list
+  const count = Object.keys(last).length;
+  say(count === 1 ? "Undone." : `Undone for ${count} wallpapers.`);
+}
+
+async function nextPage() {
+  if (!inPages() || !cards.length) return;
+  await decide(cards.filter(({ data }) => data.decision === "new"), "rejected");
+  focusFirst = true;
+  emptyPage();
+}
+
+// ---------- The page ----------
+
+function emptyPage() {
+  round += 1;
+  $("preview").close();
+  cards = [];
+  current = 0;
+  $("grid").replaceChildren();
+  window.scrollTo(0, 0);
+  if (app) paint();
+  update();
+}
+
+function show(name) {
+  view = name;
+  listed = 60;
+  document.body.dataset.view = name;
+  emptyPage();
+}
+
+function addCard(data) {
+  const node = $("card").content.firstElementChild.cloneNode(true);
+  const card = { data, node };
+  const index = cards.push(card) - 1;
+  const link = node.querySelector("a");
+  link.textContent = data.title;
+  link.href = data.link;
+  const size = node.querySelector(".size");
+  size.textContent = data.size.replace("x", " × ");
+  size.classList.toggle("small", data.small);
+  if (data.small) size.title = "Even the best version is smaller than your screen, so it will look a little soft.";
+  const image = node.querySelector("img");
+  image.src = `/thumb/${data.id}`;
+  image.addEventListener("click", () => { moveTo(index); openPreview(); });
+  node.querySelector(".approve").addEventListener("click", () => act(async () => { moveTo(index); await decideCurrent("approved"); }));
+  node.querySelector(".reject").addEventListener("click", () => act(async () => { moveTo(index); await decideCurrent("rejected"); }));
+  paintCard(card);
+  $("grid").append(node);
+  if (index === current) {
+    node.classList.add("current");
+    if (focusFirst) node.focus({ preventScroll: true });
+    focusFirst = false;
+  }
+}
+
+const isSaving = ({ data }) => data.decision === "approved" && !data.saved && !data.problem;
+
+function outcome({ data }) {
+  if (data.decision === "rejected") return "Rejected";
+  if (data.decision === "approved") return data.problem ? "Not saved" : data.saved ? "Saved" : "Saving…";
+  return data.reason || "";
+}
+
+function paintCard(card) {
+  const { data, node } = card;
+  const tag = node.querySelector(".tag");
+  const text = outcome(card);
+  node.dataset.decision = data.decision;
+  tag.textContent = text;
+  tag.title = data.problem || "";
+  tag.classList.toggle("problem", Boolean(data.problem));
+  node.querySelector(".reject").textContent = data.decision === "approved" ? "Remove" : "Reject";
+  node.setAttribute("aria-label", [data.title, text || "Not decided"].join(". "));
+}
+
+function paint() {
+  for (const button of $("views").children) {
+    button.setAttribute("aria-current", button.dataset.view === view ? "page" : "false");
+    const count = button.querySelector(".count");
+    if (count) count.textContent = app.counts[button.dataset.view] || "";
+  }
+
+  const { settings, counts, model } = app;
+  if ($("brand").length !== app.brands.length + 1) {
+    $("brand").length = 1;
+    $("brand").append(...app.brands.map(({ id, name }) => new Option(name, id)));
+  }
+  if (document.activeElement !== $("brand")) $("brand").value = settings.brand;
+  $("hide-white").checked = settings.hide_white;
+  $("hide-renders").checked = settings.hide_renders;
+  $("model").textContent = {
+    off: "",
+    missing: "No model is set up yet. The README explains how.",
+    starting: "Starting the model…",
+    on: "",
+    error: `${model.detail} Wallpapers are shown without this check.`,
+  }[model.state];
+  $("folder").textContent = settings.folder;
+  $("retry").hidden = !counts.failed;
+  if (settings.screen) {
+    $("for-screen").textContent = settings.highest ? ", in the highest resolution available"
+      : `, in the best size for a ${settings.screen.join(" × ")} screen`;
+    document.documentElement.style.setProperty("--shape", settings.screen[0] / settings.screen[1]);
+  }
+  showTrouble(app.trouble || (counts.failed && view !== "approved"
+    ? `${counts.failed} approved ${counts.failed === 1 ? "wallpaper" : "wallpapers"} could not be saved. See Approved.` : ""));
+
+  const undecided = cards.filter(({ data }) => data.decision === "new").length;
+  $("next").hidden = !cards.length;
+  $("next").textContent = undecided === 0 ? "Next page"
+    : undecided === 1 ? "Reject the one left and go on"
+    : undecided === cards.length ? `Reject all ${undecided} and go on` : `Reject the other ${undecided} and go on`;
+  for (const hint of document.querySelectorAll(".for-window")) hint.hidden = !app.window;
+  paintFiltering();
+  paintEnd();
+  if ($("preview").open) paintRoll();
+}
+
+/** How far the filters are, and why they are not doing anything when they rest. */
+function paintFiltering() {
+  const { counts, filtering, ahead, settings, model } = app;
+  const { review, checked, white, renders } = counts;
+  const waiting = filtering === "working" && (model.state === "starting" || app.trouble);
+  $("filtering").classList.toggle("working", filtering === "working" && !waiting);
+  $("ready").max = ahead;
+  $("ready").value = filtering === "finished" ? ahead : Math.min(review, ahead);
+  $("filter-text").textContent = {
+    working: waiting ? `${review} of ${ahead} ready.` : `Checking wallpapers: ${review} of ${ahead} ready…`,
+    resting: `${review} ready to review. Checking goes on as you decide.`,
+    paused: `${review} ready to review. Checking is paused.`,
+    finished: "Everything here has been checked.",
+  }[filtering];
+  const found = [];
+  if (settings.hide_white) found.push(`${white} with a very white background`);
+  if (settings.hide_renders) found.push(`${renders} that ${renders === 1 ? "looks like a render" : "look like renders"}`);
+  $("filter-found").textContent = found.length ? `${checked} checked so far. Set aside: ${found.join(", ")}.` : `${checked} loaded so far.`;
+}
+
+/** The line under the wallpapers: why there are not more of them, and what to do about it. */
+function paintEnd() {
+  const { counts, loading, model } = app;
+  let text = "";
+  let button = "";
+  if (view === "review" && cards.length < app.batch) {
+    if (model.state === "starting") text = "Waiting for the model to start. This can take half a minute.";
+    else if (loading === "working" && !app.trouble) text = "Loading wallpapers from wsupercars.com…";
+    if (loading === "finished" && !cards.length) text = "There is nothing more here. Choose another brand, or look through Probably not.";
+    if (loading === "paused") {
+      text = `Paused after checking ${app.unattended} more wallpapers without filling this page.`;
+      button = "Keep looking";
+    }
+  } else if (!cards.length) {
+    text = {
+      hidden: "Nothing has been filtered out here.",
+      approved: "Nothing approved yet.",
+      rejected: "Nothing rejected yet.",
+    }[view];
+  } else if (!inPages() && counts[view] > cards.length) {
+    button = "Show more";
+  }
+  $("end-text").textContent = text;
+  $("end-button").textContent = button;
+  $("end-button").hidden = !button;
+}
+
+function showTrouble(text) {
+  $("trouble").textContent = text;
+  $("trouble").hidden = !text;
+}
+
+let toastTimer;
+function say(text) {
+  ($("preview").open ? $("preview") : document.body).append($("toast")); // an open dialog covers the rest of the page
+  $("toast").textContent = text;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $("toast").textContent = ""; }, 5000);
+}
+
+function moveTo(index) {
+  if (index < 0 || index >= cards.length) return;
+  cards[current]?.node.classList.remove("current");
+  current = index;
+  const { node } = cards[current];
+  node.classList.add("current");
+  if ($("preview").open) {
+    paintPreview();
+  } else {
+    node.focus({ preventScroll: true });
+    node.scrollIntoView({ block: "nearest" });
+  }
+}
+
+function moveRow(direction) {
+  const columns = cards.filter(({ node }) => node.offsetTop === cards[0].node.offsetTop).length;
+  moveTo(current + direction * columns);
+}
+
+// ---------- Full-screen view ----------
+
+// The thumbnails turn like a card file: the one to decide about in the middle, the one before it above
+// and the next ones below. style.css has a position for each data-place, and moves a thumbnail when that changes.
+const PLACES = { first: -2, last: 3 }; // both are out of sight, at the top and at the bottom
+const turning = new Map(); // wallpaper id: its thumbnail in this view
+let turnedTo = 0; // the card that was in the middle last
+
+function openPreview() {
+  if (!cards.length) return;
+  $("preview").showModal();
+  turning.clear();
+  $("roll").replaceChildren();
+  turnedTo = current;
+  paintPreview();
+  update(); // there may be room for more wallpapers after this one
+}
+
+function paintPreview() {
+  $("roll").focus(); // with the focus on a button, Space would press it instead of closing the view
+  paintRoll();
+}
+
+/** Put every thumbnail in its place. The next key can be pressed at once: nothing waits for the movement. */
+function paintRoll() {
+  const card = cards[current];
+  if (!card) return;
+  const place = (index) => Math.min(Math.max(index - current, PLACES.first), PLACES.last);
+  const opening = !turning.size;
+  const start = Math.max(0, current + PLACES.first);
+  const near = cards.slice(start, current + PLACES.last + 3).map((one, index) => [one, place(start + index)]); // the last few wait out of sight, loaded
+  const wanted = new Set(near.map(([{ data }]) => data.id));
+
+  for (const [id, node] of turning) {
+    if (wanted.has(id)) continue;
+    node.dataset.place = place(cards.findIndex(({ data }) => data.id === id));
+    turning.delete(id);
+    setTimeout(() => node.remove(), 300); // when it is out of sight
+  }
+  for (const [one, where] of near) {
+    if (turning.has(one.data.id)) continue;
+    const node = $("turning").content.firstElementChild.cloneNode(true);
+    node.dataset.place = opening ? where : turnedTo < current ? PLACES.last : turnedTo > current ? PLACES.first : PLACES.last;
+    node.querySelector("img").src = `/thumb/${one.data.id}`;
+    node.addEventListener("click", () => moveTo(cards.indexOf(one)));
+    turning.set(one.data.id, node);
+    $("roll").append(node);
+  }
+  $("roll").getBoundingClientRect(); // new thumbnails must have a place to move from
+  for (const [one, where] of near) {
+    const node = turning.get(one.data.id);
+    node.dataset.place = where;
+    node.dataset.decision = one.data.decision;
+    node.querySelector(".tag").textContent = outcome(one);
+  }
+  turnedTo = current;
+  const text = [card.data.title, card.data.size.replace("x", " × "), outcome(card) || "Not decided"].join(" · ");
+  if ($("preview-title").textContent !== text) $("preview-title").textContent = text;
+}
+
+$("preview").addEventListener("close", () => cards[current]?.node.focus());
+
+// ---------- Settings ----------
+
+$("open-settings").addEventListener("click", () => {
+  if (!app) return;
+  $("folder-input").value = app.settings.folder;
+  [$("screen-width").value, $("screen-height").value] = app.settings.screen || ["", ""];
+  $("highest").checked = app.settings.highest;
+  $("settings-error").textContent = "";
+  $("settings").showModal();
+});
+$("settings-cancel").addEventListener("click", () => $("settings").close());
+$("settings-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await changeSettings({
+      folder: $("folder-input").value.trim(),
+      screen: [Number($("screen-width").value), Number($("screen-height").value)],
+      highest: $("highest").checked,
+    });
+    $("settings").close();
+  } catch (error) {
+    $("settings-error").textContent = error.message;
+  }
+});
+
+// ---------- Buttons and keys ----------
+
+/** Run an action and tell the user if it fails. */
+async function act(action) {
+  try {
+    await action();
+  } catch (error) {
+    say(error.message);
+  }
+}
+
+for (const button of $("views").children) button.addEventListener("click", () => show(button.dataset.view));
+$("next").addEventListener("click", () => act(nextPage));
+$("brand").addEventListener("change", (event) => {
+  event.target.blur(); // so that the letter keys work again
+  act(() => changeSettings({ brand: Number(event.target.value) }));
+});
+for (const [id, name] of [["hide-white", "hide_white"], ["hide-renders", "hide_renders"]]) {
+  $(id).addEventListener("change", (event) => {
+    event.target.blur(); // so that Space opens the full-screen view again
+    act(() => changeSettings({ [name]: event.target.checked }));
+  });
+}
+$("open-folder").addEventListener("click", () => act(() => ask("/api/open-folder", {})));
+$("retry").addEventListener("click", () => act(async () => { await ask("/api/retry", {}); emptyPage(); }));
+$("end-button").addEventListener("click", () => act(async () => {
+  if (view === "review") await ask("/api/carry-on", {});
+  else listed += 60;
+  await update();
+}));
+$("preview-approve").addEventListener("click", () => act(() => decideCurrent("approved")));
+$("preview-reject").addEventListener("click", () => act(() => decideCurrent("rejected")));
+$("preview-close").addEventListener("click", () => $("preview").close());
+
+const keys = {
+  a: () => decideCurrent("approved"),
+  x: () => decideCurrent("rejected"),
+  u: undo,
+  n: nextPage,
+  " ": () => ($("preview").open ? $("preview").close() : openPreview()),
+  Enter: () => $("preview").open || openPreview(),
+  F11: () => ask("/api/full-screen", {}),
+  ArrowLeft: () => moveTo(current - 1),
+  ArrowRight: () => moveTo(current + 1),
+  ArrowUp: () => moveRow(-1),
+  ArrowDown: () => moveRow(1),
+};
+const previewKeys = {
+  ...keys,
+  n: undefined, // it would reject wallpapers that are not on the screen
+  ArrowUp: keys.a,
+  ArrowDown: keys.x,
+  ArrowLeft: () => (current ? moveTo(current - 1) : say("This is the first one.")),
+  ArrowRight: () => (current + 1 < cards.length ? moveTo(current + 1) : say("That was the last one that is ready.")),
+};
+
+document.addEventListener("keydown", (event) => {
+  if (event.ctrlKey || event.metaKey || event.altKey || $("settings").open) return;
+  if (event.target.closest("select, input:not([type=checkbox])")) return;
+  const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+  if ((key === " " || key === "Enter") && event.target.closest("button, a, input")) return;
+  const action = ($("preview").open ? previewKeys : keys)[key];
+  if (!action || (key === "F11" && !app?.window)) return; // a browser has its own full screen
+  event.preventDefault();
+  const moves = $("preview").open ? ["ArrowLeft", "ArrowRight"] : ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
+  if (event.repeat && !moves.includes(key)) return; // holding a key down must not decide about several wallpapers
+  act(action);
+});
+
+update();
+setInterval(() => { if (!document.hidden) update(); }, 1000);

@@ -1,0 +1,361 @@
+import tempfile
+import time
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from PIL import Image
+
+from tests.fake_site import DARK, FERRARI, PORSCHE, FakeSession, car, picture
+from wallpaper_picker import picker as picker_module
+from wallpaper_picker.filters import is_very_white
+from wallpaper_picker.picker import AHEAD, BATCH, UNATTENDED, Picker
+from wallpaper_picker.render_check import ModelError
+from wallpaper_picker.wsupercars import Site, SiteError
+
+
+class FakeModel:
+    """Stands in for the optional model. `renders` are the thumbnails it calls renders."""
+
+    def __init__(self, installed=True, renders=()):
+        self.installed, self.renders = installed, renders
+        self.state, self.detail, self.scored = "off", "", 0
+        self.broken = False
+
+    def start(self):
+        self.state = "on" if self.installed else "missing"
+
+    def stop(self):
+        self.state = "off"
+
+    def refresh(self):
+        return self.state
+
+    def score(self, jpeg):
+        if self.broken:
+            self.state, self.detail = "error", "The model stopped answering."
+            raise ModelError(self.detail)
+        self.scored += 1
+        return 0.9 if self.scored in self.renders else 0.1
+
+
+def dates(count, same=1):
+    """Dates going back from 2026, with `same` cars sharing each one."""
+    return [(datetime(2026, 6, 1) - timedelta(days=n // same)).isoformat() for n in range(count)]
+
+
+class PickerTest(unittest.TestCase):
+    def make(self, *cars, model=None):
+        self.temp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.folder = self.temp / "Pictures" / "Car Wallpapers"
+        self.session = FakeSession(cars)
+        self.model = model or FakeModel()
+        self.picker = Picker(self.temp / "data", Site(self.session, pause=0), self.model, self.folder)
+        self.addCleanup(self.picker.stop)
+        self.picker.library.change_settings({"screen": [2560, 1440]})
+        return self.picker
+
+    def work(self):
+        """Run the background loop until it has nothing left to do."""
+        for _ in range(2000):
+            if not self.picker.step():
+                return
+        self.fail("the background loop never came to rest")
+
+    def review(self, limit=BATCH):
+        return self.picker.cards("review", limit)
+
+    def files(self):
+        return sorted(p.relative_to(self.folder).as_posix() for p in self.folder.rglob("*")) if self.folder.exists() else []
+
+
+class UsingTheSiteResponsibly(PickerTest):
+    def test_loads_only_a_little_ahead_and_no_large_pictures(self):
+        self.make(*[car(n, date) for n, date in enumerate(dates(200), 1)])
+        self.work()
+        self.assertEqual(self.session.count("/thumbnails/"), AHEAD)
+        self.assertLessEqual(self.session.count("/wp/v2/wallpapers"), 3)
+        self.assertEqual(self.session.count("/wallpapers-regular/"), 0)
+
+    def test_filters_and_page_share_one_copy_of_each_thumbnail(self):
+        self.make(*[car(n, date, white=[0]) for n, date in enumerate(dates(5), 1)])
+        self.work()
+        for card in self.review() + self.picker.cards("hidden", BATCH):
+            self.assertTrue(self.picker.thumbnail(card["id"]).startswith(b"\xff\xd8"))
+        self.picker.change_settings({"hide_white": False})
+        self.work()
+        self.assertEqual(self.session.count("/thumbnails/"), 15)
+        self.assertEqual(self.session.repeated("/thumbnails/"), [])
+
+    def test_stops_looking_when_everything_is_filtered_out_and_nobody_is_there(self):
+        self.make(*[car(n, date, white=range(3)) for n, date in enumerate(dates(300), 1)])
+        self.work()
+        self.assertEqual(self.picker.state()["loading"], "paused")
+        self.assertLessEqual(len(self.session.asked), UNATTENDED + 5)
+        before = len(self.session.asked)
+        self.picker.carry_on()
+        self.work()
+        self.assertGreater(len(self.session.asked), before)
+
+    def test_a_thumbnail_that_keeps_failing_is_left_for_another_day(self):
+        self.make(car(1, "2026-01-01T00:00:00", wallpapers=2))
+        self.session.broken["thumbnails/Brand/1-0"] = 500
+        for _ in range(12):
+            try:
+                self.work()
+            except SiteError:
+                self.picker.site.rest_until = 0  # as if the pause after an error were over
+        self.assertEqual(self.session.count("1-0.jpg"), picker_module.TRIES)
+        self.assertEqual(len(self.review()), 1)
+        self.assertEqual(self.picker.state()["loading"], "finished")
+
+
+class ReadingTheLists(PickerTest):
+    def test_no_car_is_missed_when_many_share_a_date(self):
+        self.make(*[car(n, date, wallpapers=1) for n, date in enumerate(dates(83, same=17), 1)])
+        seen = set()
+        for _ in range(20):
+            self.work()
+            page = self.review()
+            seen.update(card["title"] for card in page)
+            self.picker.decide({card["id"]: "rejected" for card in page})
+        self.assertEqual(len(seen), 83)
+        self.assertEqual(self.picker.state()["loading"], "finished")
+
+    def test_newest_cars_come_first_and_brands_can_be_viewed_alone(self):
+        self.make(*[car(n, date, brand=PORSCHE if n % 2 else FERRARI, wallpapers=1) for n, date in enumerate(dates(40), 1)])
+        self.work()
+        self.assertEqual([c["title"] for c in self.review(3)], ["Car 1 – GT", "Car 2 – GT", "Car 3 – GT"])
+        self.picker.change_settings({"brand": FERRARI})
+        self.work()
+        self.assertEqual([c["title"] for c in self.review(3)], ["Car 2 – GT", "Car 4 – GT", "Car 6 – GT"])
+        self.assertEqual(len(self.review(100)), 20)
+
+    def test_new_cars_on_the_site_turn_up_at_the_top(self):
+        self.make(*[car(n, date, wallpapers=1) for n, date in enumerate(dates(5), 1)])
+        self.work()
+        self.session.cars += [car(100 + n, f"2026-07-{n + 1:02}T10:00:00", wallpapers=1) for n in range(13)]
+        self.work()
+        self.assertEqual(self.review(1)[0]["title"], "Car 1 – GT", "the list was checked a moment ago")
+        with self.picker.library.db:
+            self.picker.library.db.execute("UPDATE progress SET checked = ?", (time.time() - 2 * 24 * 3600,))
+        self.work()
+        self.assertEqual(self.review(1)[0]["title"], "Car 112 – GT")
+        self.assertEqual(len(self.review(100)), 18)
+
+
+class SavingWallpapers(PickerTest):
+    def approve_first(self):
+        card = self.review(1)[0]
+        self.picker.decide({card["id"]: "approved"})
+        return card["id"]
+
+    def test_approving_downloads_one_file_into_one_flat_folder(self):
+        self.make(car(1, "2026-01-01T00:00:00"), car(2, "2026-01-02T00:00:00"))
+        self.work()
+        self.picker.decide({card["id"]: "approved" for card in self.review(4)})
+        self.work()
+        self.assertEqual(self.files(), ["1-0-2160.jpg", "2-0-2160.jpg", "2-1-2160.jpg", "2-2-2160.jpg"])
+        self.assertEqual(self.session.count("/wallpapers-regular/"), 4)
+        self.assertTrue(all(card["saved"] for card in self.picker.cards("approved", 10)))
+
+    def test_rejecting_downloads_nothing(self):
+        self.make(car(1, "2026-01-01T00:00:00"))
+        self.work()
+        self.picker.decide({card["id"]: "rejected" for card in self.review()})
+        self.work()
+        self.assertEqual((self.files(), self.session.count("/wallpapers-regular/")), ([], 0))
+
+    def test_removing_an_approved_wallpaper_deletes_its_file_and_undo_brings_it_back(self):
+        self.make(car(1, "2026-01-01T00:00:00"))
+        self.work()
+        wallpaper = self.approve_first()
+        self.work()
+        self.picker.decide({wallpaper: "rejected"})
+        self.assertEqual(self.files(), [])
+        self.picker.decide({wallpaper: "approved"})
+        self.work()
+        self.assertEqual(self.files(), ["1-0-2160.jpg"])
+
+    def test_changing_your_mind_during_the_download_leaves_no_file(self):
+        self.make(car(1, "2026-01-01T00:00:00"))
+        self.work()
+        wallpaper = self.approve_first()
+        download = self.picker.site.picture
+
+        def slow(address):
+            self.picker.decide({wallpaper: "rejected"})
+            return download(address)
+
+        self.picker.site.picture = slow
+        self.work()
+        self.assertEqual(self.files(), [])
+
+    def test_never_overwrites_a_file_that_was_already_there(self):
+        self.make(car(1, "2026-01-01T00:00:00"))
+        self.folder.mkdir(parents=True)
+        (self.folder / "1-0-2160.jpg").write_bytes(b"the user's own picture")
+        self.work()
+        wallpaper = self.approve_first()
+        self.work()
+        self.assertEqual(self.files(), ["1-0-2160-2.jpg", "1-0-2160.jpg"])
+        self.picker.decide({wallpaper: "rejected"})
+        self.assertEqual((self.folder / "1-0-2160.jpg").read_bytes(), b"the user's own picture")
+
+    def test_a_wallpaper_the_user_already_had_is_neither_doubled_nor_deleted(self):
+        self.make(car(1, "2026-01-01T00:00:00"))
+        self.folder.mkdir(parents=True)
+        (self.folder / "1-0-2160.jpg").write_bytes(DARK)
+        self.work()
+        wallpaper = self.approve_first()
+        self.work()
+        self.assertEqual(self.files(), ["1-0-2160.jpg"])
+        self.assertTrue(self.picker.cards("approved", 1)[0]["saved"])
+        self.assertIn("already in the folder", self.picker.decide({wallpaper: "new"})[0])
+        self.assertEqual(self.files(), ["1-0-2160.jpg"])
+
+    def test_uses_the_next_best_size_when_a_file_is_missing(self):
+        self.make(car(1, "2026-01-01T00:00:00"))
+        self.session.broken["1-0-2160"] = 404
+        self.work()
+        self.approve_first()
+        self.work()
+        self.assertEqual(self.files(), ["1-0-1600.jpg"])
+
+    def test_says_when_a_wallpaper_is_gone_and_can_try_again(self):
+        self.make(car(1, "2026-01-01T00:00:00"))
+        self.work()
+        self.session.broken["wallpapers-regular"] = 404
+        self.approve_first()
+        self.work()
+        self.assertIn("no longer has", self.picker.cards("approved", 1)[0]["problem"])
+        self.assertEqual(self.picker.state()["counts"]["failed"], 1)
+        self.session.broken.clear()
+        self.picker.retry_saving()
+        self.work()
+        self.assertEqual(self.files(), ["1-0-2160.jpg"])
+
+    def test_fetches_a_full_size_file_only_for_an_approved_wallpaper_and_only_once(self):
+        self.make(car(1, "2026-01-01T00:00:00"))
+        self.work()
+        first, second = self.review(2)
+        self.picker.thumbnail(first["id"])
+        self.picker.decide({second["id"]: "rejected"})
+        self.work()
+        self.assertEqual(self.session.count("/wallpapers-regular/"), 0)
+        for decision in ("approved", "new", "approved"):
+            self.picker.decide({first["id"]: decision})
+            self.work()
+        self.assertEqual(self.files(), ["1-0-2160.jpg"])
+        self.assertEqual(self.session.count("/wallpapers-regular/"), 1)
+
+    def test_can_always_take_the_highest_resolution(self):
+        self.make(car(1, "2026-01-01T00:00:00", sizes=["1920x1080", "2560x1600", "3000x2000"]))
+        self.work()
+        first, second = self.review(2)
+        self.assertEqual(first["size"], "2560x1600", "less of it is cropped on this screen")
+        self.picker.decide({first["id"]: "approved"})
+        self.work()
+        self.picker.change_settings({"highest": True})
+        self.assertEqual(self.review(1)[0]["size"], "3000x2000")
+        self.picker.decide({second["id"]: "approved"})
+        self.work()
+        self.assertEqual(self.files(), ["1-0-1600.jpg", "1-1-2000.jpg"])
+        sizes = {card["id"]: card["size"] for card in self.picker.cards("approved", 9)}
+        self.assertEqual(sizes, {first["id"]: "2560x1600", second["id"]: "3000x2000"}, "shows what was really saved")
+
+    def test_marks_wallpapers_that_are_smaller_than_the_screen(self):
+        self.make(car(1, "2026-01-01T00:00:00", sizes=["1920x1080"]), car(2, "2026-01-02T00:00:00"))
+        self.work()
+        self.assertEqual([(c["size"], c["small"]) for c in self.review()[2:4]], [("3840x2160", False), ("1920x1080", True)])
+
+    def test_file_names_cannot_leave_the_folder(self):
+        for address in ("https://x/a/..%2F..%2Fevil.jpg", "https://x/a/..%5C..%5Cevil.jpg", "https://x/a/%2e%2e"):
+            name = picker_module._file_name(address)
+            self.assertNotRegex(name, r"[/\\]|^\.")
+            self.assertTrue(name.endswith(".jpg"))
+
+
+class FilterProgress(PickerTest):
+    def test_says_what_was_checked_and_why_it_rests(self):
+        self.make(*[car(n, date, white=[0]) for n, date in enumerate(dates(200), 1)], model=FakeModel(renders=(1, 5)))
+        self.assertEqual(self.picker.state()["filtering"], "working")
+        self.work()
+        self.picker.change_settings({"hide_renders": True})
+        state = self.picker.state()
+        self.assertEqual((state["filtering"], state["counts"]["review"], state["counts"]["unscored"]), ("working", 0, AHEAD))
+        self.work()
+        state = self.picker.state()
+        counts = state["counts"]
+        self.assertEqual((state["filtering"], counts["review"], counts["renders"]), ("resting", AHEAD, 2))
+        self.assertEqual(counts["checked"], counts["review"] + counts["white"] + counts["renders"])
+        self.picker.decide({self.review(1)[0]["id"]: "rejected"})
+        self.assertEqual(self.picker.state()["filtering"], "working", "a decision makes room for the next one")
+        self.assertEqual(self.picker.state()["counts"]["checked"], counts["checked"], "decided ones still count as checked")
+
+    def test_says_when_there_is_nothing_left_to_check(self):
+        self.make(car(1, "2026-01-01T00:00:00"))
+        self.work()
+        self.assertEqual(self.picker.state()["filtering"], "finished")
+
+
+class TheOptionalModel(PickerTest):
+    def test_the_app_does_not_touch_the_model_unless_it_is_switched_on(self):
+        self.make(car(1, "2026-01-01T00:00:00"))
+        self.model.start = self.model.score = lambda *a: self.fail("the model was used")
+        self.picker.start()
+        deadline = time.time() + 5
+        while len(self.review()) < 3 and time.time() < deadline:
+            time.sleep(0.02)
+        self.assertEqual(len(self.review()), 3)
+
+    def test_switching_it_on_sets_renders_aside_and_off_brings_them_back(self):
+        self.make(*[car(n, date) for n, date in enumerate(dates(4), 1)], model=FakeModel(renders=(1, 5)))
+        self.work()
+        self.picker.change_settings({"hide_renders": True})
+        self.assertEqual(self.review(), [], "wallpapers wait for their score")
+        self.work()
+        self.assertEqual((len(self.review()), self.model.scored), (10, 12))
+        self.assertEqual([c["reason"] for c in self.picker.cards("hidden", 9)], ["Looks like a render"] * 2)
+        self.picker.change_settings({"hide_renders": False})
+        self.work()
+        self.assertEqual((len(self.review()), self.model.state, self.model.scored), (12, "off", 12))
+
+    def test_without_a_model_the_switch_goes_back_off(self):
+        self.make(car(1, "2026-01-01T00:00:00"), model=FakeModel(installed=False))
+        self.picker.change_settings({"hide_renders": True})
+        self.work()
+        state = self.picker.state()
+        self.assertEqual((state["settings"]["hide_renders"], state["model"]["state"]), (False, "missing"))
+        self.assertEqual(len(self.review()), 3)
+
+    def test_if_the_model_breaks_wallpapers_are_shown_without_it(self):
+        self.make(car(1, "2026-01-01T00:00:00"))
+        self.picker.change_settings({"hide_renders": True})
+        self.model.broken = True
+        with self.assertRaises(ModelError):
+            self.work()
+        self.work()
+        self.assertEqual(len(self.review()), 3)
+        self.assertEqual(self.picker.state()["model"]["detail"], "The model stopped answering.")
+
+
+class WhiteBackgrounds(unittest.TestCase):
+    def check(self, expected, *arguments):
+        import io
+        self.assertIs(is_very_white(Image.open(io.BytesIO(picture(*arguments)))), expected)
+
+    def test_flags_white_and_nothing_else(self):
+        self.check(True, (250, 250, 250))
+        self.check(False, (40, 45, 50))
+        self.check(False, (200, 200, 200))                       # pale grey studio
+        self.check(False, (60, 60, 60), (390, 244), (255,) * 3)  # white car, dark background
+        self.check(False, (255, 235, 200))                       # warm light
+
+    def test_a_bright_sky_is_fine_but_a_white_surround_is_not(self):
+        sky = Image.new("RGB", (390, 244), (60, 70, 60))
+        sky.paste((250, 250, 250), (0, 0, 390, 60))
+        self.assertFalse(is_very_white(sky))
+        surround = Image.new("RGB", (390, 244), (250, 250, 250))
+        surround.paste((60, 70, 60), (30, 24, 360, 220))
+        self.assertTrue(is_very_white(surround))
