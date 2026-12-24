@@ -65,7 +65,7 @@ def run(port: int, data: Path, own_window: bool, open_browser: bool) -> None:
         server.picker.start()
         if own_window:
             try:
-                return window.show(server)
+                return window.show(server, data / "window")
             except window.NoWindow as problem:
                 if sys.platform == "win32":
                     if not PACKAGED:

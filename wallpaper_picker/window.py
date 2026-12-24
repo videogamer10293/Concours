@@ -15,8 +15,8 @@ class NoWindow(Exception):
     """This computer lacks what is needed for a window. The message is for the user."""
 
 
-def show(server) -> None:
-    """Open the window and wait until it is closed."""
+def show(server, storage: Path) -> None:
+    """Open the window and wait until it is closed. `storage` is for the files that its browser engine needs."""
     try:
         import webview
         from webview.errors import WebViewException
@@ -35,7 +35,7 @@ def show(server) -> None:
     window.events.initialized += check
     server.full_screen = _full_screen(window)
     try:
-        webview.start(icon=str(ICON))
+        webview.start(icon=str(ICON), private_mode=False, storage_path=str(storage))  # private mode leaves folders behind
     except WebViewException as error:
         raise NoWindow(str(error)) from error
     finally:
