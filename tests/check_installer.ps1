@@ -92,8 +92,9 @@ if (-not $Folder) {  # pictures of what a person sees, to look at afterwards. En
         if ($step -ne "finished") { [void]$keys.AppActivate("Setup - $name"); $keys.SendKeys("{ENTER}") }
     }
     Get-Process "car-wallpaper-picker-*" | Stop-Process -Force
-    Start-Process "$target\unins000.exe"
-    foreach ($step in "question", "done") {
+    $there = Test-Path "$target\unins000.exe"
+    if ($there) { Start-Process "$target\unins000.exe" } else { "No pictures of removing it: something covers the screen here." }
+    foreach ($step in $(if ($there) { "question", "done" })) {
         Start-Sleep 10
         Screenshot "remove-$step"
         [void]$keys.AppActivate("$name Uninstall"); $keys.SendKeys($(if ($step -eq "question") { "%y" } else { "{ENTER}" }))
