@@ -26,6 +26,12 @@ class StartingTheApp(unittest.TestCase):
         self.addCleanup(lambda: (server.shutdown(), server.server_close()))
         return server.server_port
 
+    def test_closing_an_app_that_is_not_open_changes_nothing(self):
+        with mock.patch("sys.argv", ["app", "--close"]), mock.patch.object(start, "run") as run, \
+                mock.patch.object(window, "_windows", return_value=iter(())):
+            start.main()
+        run.assert_not_called()
+
     def test_a_second_start_shows_the_window_that_is_open(self):
         port = self.occupy(Server(0))
         with mock.patch.object(window, "bring_to_front", side_effect=[False, True]) as shown, \

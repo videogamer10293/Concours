@@ -1,0 +1,60 @@
+# Builds the installer and the zip file for a release, and tries the installer on fresh Windows machines.
+# Start it by hand: gh workflow run package.yml
+name: Package
+on: workflow_dispatch
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -r requirements.txt pyinstaller
+      - run: python -m unittest
+      - run: python package.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: packages
+          path: dist/car-wallpaper-picker-*
+          if-no-files-found: error
+
+  install:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [windows-2022, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: tests
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: dist
+      - name: Take away Python and WebView2, which a new computer may not have
+        shell: powershell
+        run: |
+          Get-Process python*, msedge* -ErrorAction SilentlyContinue | Stop-Process -Force
+          Remove-Item -Recurse -Force C:\hostedtoolcache\windows\Python -ErrorAction SilentlyContinue
+          Get-Item "C:\Program Files (x86)\Microsoft\EdgeWebView\Application\*\Installer\setup.exe" -ErrorAction SilentlyContinue | ForEach-Object {
+            Start-Process -Wait $_.FullName "--uninstall --msedgewebview --system-level --force-uninstall"
+          }
+          exit 0
+      - name: Install, open, update and remove
+        shell: powershell
+        run: ./tests/check_installer.ps1 -Setup (Get-Item dist/*-setup.exe).FullName -Output "$env:GITHUB_WORKSPACE\check"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: check-${{ matrix.machine }}
+          path: |
+            check/*.txt
+            check/*.png

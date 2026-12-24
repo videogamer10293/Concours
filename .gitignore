@@ -11,6 +11,7 @@ data/
 # The optional model (several GB)
 model/
 
-# Packages made by package.py
+# Packages made by package.py, and what it downloads to make them
+tools/
 build/
 dist/

@@ -6,7 +6,11 @@ Very white backgrounds are set aside for you. Obvious 3D renders can be too, if 
 
 ## Start it
 
-**Windows, without Python:** download the zip file from the [latest release](https://github.com/videogamer10293/car-wallpaper-downloader/releases/latest), unpack it and open `Car wallpaper picker.exe`. Windows may warn about an unknown publisher, because the app is not signed.
+**Windows, without Python:** download the file ending in `-setup.exe` from the [latest release](https://github.com/videogamer10293/car-wallpaper-downloader/releases/latest) and open it. It installs the app for you alone, without administrator rights, and adds **Car wallpaper picker** to the Start menu. Windows may warn about an unknown publisher, because the app is not signed. If so, choose More info and then Run anyway.
+
+To update, open the newer setup file. It closes the app if it is open, and keeps your choices. To remove the app, use Settings > Apps in Windows. Your choices and the wallpapers you approved stay.
+
+If you would rather not install anything, take the zip file, unpack it and open `Car wallpaper picker.exe`.
 
 **From this folder:** you need [Python](https://www.python.org/downloads/) 3.9 or newer.
 
@@ -14,7 +18,7 @@ On Windows, double-click `start.bat`. The first start sets everything up in a te
 
 Close the window to stop the app, including the model. Approved wallpapers that were not saved yet are saved the next time you open it.
 
-The window uses Microsoft Edge WebView2, which most Windows 10 and 11 computers already have. If you prefer your browser, run `.\start.bat --browser` in a terminal.
+The window uses Microsoft Edge WebView2, which most Windows 10 and 11 computers already have. If it is missing, the installer adds it, which needs the internet once. If you prefer your browser, run `.\start.bat --browser` in a terminal.
 
 On macOS and Linux this should work, but has only been tested on Windows 10.
 
@@ -134,13 +138,17 @@ The `data` folder (in the version without Python: `%LOCALAPPDATA%\Car wallpaper 
 
 The tests need Python 3.11 or newer. They use a stand-in for the website and never contact the real one.
 
+`tests/check_installer.ps1` checks a finished installer on Windows: it installs, opens, updates and removes the app. See the top of the file.
+
 ## Make a release
 
 Every version with a main new feature gets a package.
 
 1. Raise `__version__` in `wallpaper_picker/__init__.py`, run the tests and commit.
-2. Run `python -m pip install -r requirements.txt pyinstaller` once, in an environment of its own, and then `python package.py`. It makes `dist/car-wallpaper-picker-<version>-windows.zip`.
-3. Open the app from `dist` to check it. Then tag the commit `v<version>`, push it, and add the zip file to a GitHub release.
+2. Push, and run `gh workflow run package.yml`. On fresh Windows machines at GitHub, it runs the tests, makes the installer and the zip file, and then installs, opens, updates and removes the app. Two of the machines are Windows Server and one is Windows 11 on ARM. It takes some minutes of the account's GitHub Actions allowance.
+3. When it has passed, get the two files with `gh run download <run> -n packages`, tag the commit `v<version>`, push the tag and add both files to a GitHub release.
+
+To make them on your own computer instead, run `python -m pip install -r requirements.txt pyinstaller` once, in an environment of its own, and then `python package.py`. The files appear in `dist`.
 
 ## Credits
 

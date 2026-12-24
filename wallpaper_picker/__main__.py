@@ -39,7 +39,10 @@ def main() -> None:
     options.add_argument("--no-browser", action="store_true", help="only serve the page: no window and no browser")
     options.add_argument("--port", type=int, default=8765, help="where the page is served (default: 8765)")
     options.add_argument("--data", type=Path, default=HOME / "data", help="where the app keeps its own files")
+    options.add_argument("--close", action="store_true", help="close the app if it is open (the installer uses this)")
     chosen = options.parse_args()
+    if chosen.close:
+        return window.close_running()
     own_window = not (chosen.browser or chosen.no_browser)
     data = chosen.data.resolve()
     data.mkdir(parents=True, exist_ok=True)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import os
 import sys
 from pathlib import Path
 
@@ -82,16 +83,42 @@ def bring_to_front() -> bool:
     return True
 
 
+def close_running(patience: int = 30) -> None:
+    """Close the windows of this same program file, and wait until they are done. Copies in other folders stay open."""
+    if sys.platform != "win32":
+        return
+    user32, kernel32 = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    for found in _windows(user32):
+        number = ctypes.c_ulong()
+        user32.GetWindowThreadProcessId(found, ctypes.byref(number))
+        process = ctypes.c_void_p(kernel32.OpenProcess(0x101001, False, number))  # to wait for it, ask its name and end it
+        if not process:
+            continue
+        name, length = ctypes.create_unicode_buffer(1024), ctypes.c_ulong(1024)
+        kernel32.QueryFullProcessImageNameW(process, 0, name, ctypes.byref(length))
+        if os.path.normcase(name.value) == os.path.normcase(os.path.realpath(sys.executable)):
+            user32.PostMessageW(found, 0x10, None, None)  # WM_CLOSE, the same as its close button
+            if kernel32.WaitForSingleObject(process, patience * 1000):
+                kernel32.TerminateProcess(process, 1)  # it hangs. The library is safe: a decision is written at once
+                kernel32.WaitForSingleObject(process, 5000)
+        kernel32.CloseHandle(process)
+
+
 def _find(user32):
-    """The app's visible window. Browsers and the taskbar can have hidden ones with the same title."""
+    return next(_windows(user32), None)
+
+
+def _windows(user32):
+    """The app's visible windows. Browsers and the taskbar can have hidden ones with the same title."""
     user32.FindWindowExW.restype = ctypes.c_void_p
-    window, kind = None, ctypes.create_unicode_buffer(256)
+    found, window, kind = [], None, ctypes.create_unicode_buffer(256)
     while window := user32.FindWindowExW(None, window and ctypes.c_void_p(window), None, TITLE):
         handle = ctypes.c_void_p(window)
         user32.GetClassNameW(handle, kind, len(kind))
         if kind.value.startswith("WindowsForms") and user32.IsWindowVisible(handle):
-            return handle
-    return None
+            found.append(handle)
+    return iter(found)
 
 
 def tell(message: str) -> None:

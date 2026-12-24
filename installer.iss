@@ -1,0 +1,90 @@
+; The Windows installer, made by package.py with Inno Setup.
+; It installs for one user and needs no administrator. Everything the user made stays when the app is removed.
+
+#define Name "Car wallpaper picker"
+#define Program Name + ".exe"
+#define WebView2 "MicrosoftEdgeWebview2Setup.exe"
+
+[Setup]
+; Windows and later versions of this installer recognise the app by this ID, so it must never change.
+AppId={{18AEB0A7-AEE6-43AC-9AF5-AADE6B9BD344}
+AppName={#Name}
+AppVersion={#Version}
+AppVerName={#Name} {#Version}
+AppPublisher=videogamer10293
+AppPublisherURL=https://github.com/videogamer10293/car-wallpaper-downloader
+VersionInfoVersion={#Version}
+PrivilegesRequired=lowest
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+MinVersion=10.0
+DefaultDirName={localappdata}\Programs\{#Name}
+DisableProgramGroupPage=yes
+DisableReadyPage=yes
+CloseApplications=no
+SetupIconFile=wallpaper_picker\icon.ico
+UninstallDisplayIcon={app}\{#Program}
+WizardStyle=modern
+Compression=lzma2/max
+SolidCompression=yes
+OutputDir=dist
+OutputBaseFilename=car-wallpaper-picker-{#Version}-setup
+
+[Messages]
+UninstalledAll=%1 was removed.%n%nThe wallpapers you approved are still in their folder. Your choices were kept too, in case you install the app again. To delete them, delete this folder:%n%n%LOCALAPPDATA%\{#Name}
+
+[Tasks]
+Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
+
+[InstallDelete]
+; files that an earlier version had and this one does not
+Type: filesandordirs; Name: "{app}\_internal"
+Type: filesandordirs; Name: "{app}\licences"
+
+[Files]
+Source: "dist\{#Name}\*"; Excludes: "Read me first.txt"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+Source: "tools\{#WebView2}"; DestDir: "{tmp}"; Flags: deleteafterinstall; Check: WebView2IsMissing
+
+[Icons]
+Name: "{autoprograms}\{#Name}"; Filename: "{app}\{#Program}"
+Name: "{autodesktop}\{#Name}"; Filename: "{app}\{#Program}"; Tasks: desktopicon
+
+[Run]
+Filename: "{tmp}\{#WebView2}"; Parameters: "/silent /install"; StatusMsg: "Installing Microsoft Edge WebView2, which shows the app's window..."; Check: WebView2IsMissing
+Filename: "{app}\{#Program}"; Description: "{cm:LaunchProgram,{#Name}}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+const
+  Client = 'Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+
+{ As described at https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution }
+function WebView2IsMissing: Boolean;
+var
+  Found: String;
+begin
+  if not RegQueryStringValue(HKLM32, 'SOFTWARE\' + Client, 'pv', Found) or (Found = '') or (Found = '0.0.0.0') then
+    if not RegQueryStringValue(HKCU, 'Software\' + Client, 'pv', Found) then
+      Found := '';
+  Result := (Found = '') or (Found = '0.0.0.0');
+end;
+
+{ The app's files cannot be replaced or removed while it is open. }
+procedure CloseTheApp;
+var
+  Code: Integer;
+begin
+  if FileExists(ExpandConstant('{app}\{#Program}')) then
+    Exec(ExpandConstant('{app}\{#Program}'), '--close', '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  CloseTheApp;
+  Result := '';
+end;
+
+procedure CurUninstallStepChanged(Step: TUninstallStep);
+begin
+  if Step = usUninstall then
+    CloseTheApp;
+end;
