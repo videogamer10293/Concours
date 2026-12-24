@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import os
 import sys
+import time
 from pathlib import Path
 
 TITLE = "Car wallpaper picker"
@@ -83,26 +84,44 @@ def bring_to_front() -> bool:
     return True
 
 
-def close_running(patience: int = 30) -> None:
-    """Close the windows of this same program file, and wait until they are done. Copies in other folders stay open."""
-    if sys.platform != "win32":
-        return
+def close_running(program: str, patience: float = 30) -> None:
+    """Close every other copy of this program file and wait until they are gone. They may still be opening or closing."""
     user32, kernel32 = ctypes.WinDLL("user32"), ctypes.WinDLL("kernel32")
     kernel32.OpenProcess.restype = ctypes.c_void_p
-    for found in _windows(user32):
-        number = ctypes.c_ulong()
-        user32.GetWindowThreadProcessId(found, ctypes.byref(number))
-        process = ctypes.c_void_p(kernel32.OpenProcess(0x101001, False, number))  # to wait for it, ask its name and end it
+    running = _copies(kernel32, program)
+    asked = set()
+    until = time.monotonic() + patience
+    while running and time.monotonic() < until:
+        for found in _windows(user32):
+            number = ctypes.c_ulong()
+            user32.GetWindowThreadProcessId(found, ctypes.byref(number))
+            if number.value in running and found.value not in asked:
+                asked.add(found.value)
+                user32.PostMessageW(found, 0x10, None, None)  # WM_CLOSE, the same as its close button
+        time.sleep(0.2)
+        running = {number: process for number, process in running.items() if kernel32.WaitForSingleObject(process, 0)}
+    for process in running.values():  # it hangs. The library is safe: every decision is written at once
+        kernel32.TerminateProcess(process, 1)
+        kernel32.WaitForSingleObject(process, 5000)
+
+
+def _copies(kernel32, program: str) -> dict:
+    """The processes that run this program file, except the current one: {number: handle}."""
+    numbers, size = (ctypes.c_ulong * 8192)(), ctypes.c_ulong()
+    kernel32.K32EnumProcesses(numbers, ctypes.sizeof(numbers), ctypes.byref(size))
+    found = {}
+    for number in numbers[:size.value // 4]:
+        process = number != os.getpid() and kernel32.OpenProcess(0x101001, False, number)  # to wait for it, get its name, end it
         if not process:
             continue
+        process = ctypes.c_void_p(process)
         name, length = ctypes.create_unicode_buffer(1024), ctypes.c_ulong(1024)
         kernel32.QueryFullProcessImageNameW(process, 0, name, ctypes.byref(length))
-        if os.path.normcase(name.value) == os.path.normcase(os.path.realpath(sys.executable)):
-            user32.PostMessageW(found, 0x10, None, None)  # WM_CLOSE, the same as its close button
-            if kernel32.WaitForSingleObject(process, patience * 1000):
-                kernel32.TerminateProcess(process, 1)  # it hangs. The library is safe: a decision is written at once
-                kernel32.WaitForSingleObject(process, 5000)
-        kernel32.CloseHandle(process)
+        if os.path.normcase(name.value) == os.path.normcase(program):
+            found[number] = process
+        else:
+            kernel32.CloseHandle(process)
+    return found
 
 
 def _find(user32):

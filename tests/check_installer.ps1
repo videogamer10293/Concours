@@ -82,5 +82,22 @@ for ($i = 0; $i -lt 30 -and (Test-Path $target); $i++) { Start-Sleep 1 }
 Check "the app was closed for it, without force" ($app.HasExited -and $app.ExitCode -eq 0)
 Check "nothing is left of the program" (-not (Test-Path $target) -and -not (Test-Path $entry) -and -not (Test-Path $shortcut))
 Check "the user's library is still there" (Test-Path "$data\library.db")
+
+if (-not $Folder) {  # pictures of what a person sees, to look at afterwards. Enter goes on, and Alt+Y says yes
+    $keys = New-Object -ComObject WScript.Shell
+    Start-Process $Setup
+    foreach ($step in "folder", "tasks", "finished") {
+        Start-Sleep $(if ($step -eq "finished") { 40 } else { 6 })
+        Screenshot "setup-$step"
+        if ($step -ne "finished") { [void]$keys.AppActivate("Setup - $name"); $keys.SendKeys("{ENTER}") }
+    }
+    Get-Process "car-wallpaper-picker-*" | Stop-Process -Force
+    Start-Process "$target\unins000.exe"
+    foreach ($step in "question", "done") {
+        Start-Sleep 10
+        Screenshot "remove-$step"
+        [void]$keys.AppActivate("$name Uninstall"); $keys.SendKeys($(if ($step -eq "question") { "%y" } else { "{ENTER}" }))
+    }
+}
 if ($failed) { "$failed failed"; exit 1 }
 "All fine."
