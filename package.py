@@ -59,8 +59,9 @@ def _inno() -> Path:
     if not webview2.exists():
         _download(WEBVIEW2, webview2)
         check = "$s = Get-AuthenticodeSignature -LiteralPath $env:FILE; $s.Status; $s.SignerCertificate.Subject"
+        settings = {name: value for name, value in os.environ.items() if name.upper() != "PSMODULEPATH"}  # may be PowerShell 7's
         signature = subprocess.run(["powershell", "-NoProfile", "-Command", check], capture_output=True, text=True,
-                                   env=os.environ | {"FILE": str(webview2)}).stdout
+                                   env=settings | {"FILE": str(webview2)}).stdout
         if not signature.startswith("Valid") or "O=Microsoft Corporation" not in signature:
             webview2.unlink()
             sys.exit(f"The WebView2 setup file is not signed by Microsoft: {signature}")
