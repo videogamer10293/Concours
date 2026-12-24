@@ -48,12 +48,14 @@
     <p class="keys">
       <span><kbd>A</kbd> approve</span>
       <span><kbd>X</kbd> reject</span>
+      <span class="for-review"><kbd>S</kbd> skip car</span>
       <span><kbd>Space</kbd> one at a time</span>
       <span><kbd>U</kbd> undo</span>
       <span class="for-review"><kbd>N</kbd> next page</span>
       <span><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> move</span>
       <span class="for-window" hidden><kbd>F11</kbd> full screen</span>
     </p>
+    <button type="button" id="skip-others" class="for-review" title="Shift+S. Nothing more of these cars is loaded." hidden></button>
     <button type="button" id="next" class="main for-review"></button>
   </footer>
 
@@ -65,10 +67,12 @@
         <div class="actions">
           <button type="button" class="approve">Approve</button>
           <button type="button" class="reject">Reject</button>
+          <button type="button" class="skip" title="Show nothing more of this car">Skip car</button>
         </div>
       </div>
       <div class="caption">
         <a target="_blank" rel="noopener noreferrer" title="Open this car on wsupercars.com"></a>
+        <span class="more quiet"></span>
         <span class="size"></span>
       </div>
     </article>
@@ -88,12 +92,13 @@
       <p class="keys">
         <span><kbd>←</kbd> back</span>
         <span><kbd>→</kbd> forward</span>
-        <span><kbd>U</kbd> undo</span>
-        <span><kbd>Space</kbd> close</span>
+        <span class="if-room"><kbd>U</kbd> undo</span>
+        <span class="if-room"><kbd>Space</kbd> close</span>
         <span class="for-window" hidden><kbd>F11</kbd> full screen</span>
       </p>
       <button type="button" id="preview-approve" class="approve"><kbd>↑</kbd> Approve</button>
       <button type="button" id="preview-reject" class="reject"><kbd>↓</kbd> Reject</button>
+      <button type="button" id="preview-skip" class="for-review"><kbd>S</kbd> Skip car</button>
       <button type="button" id="preview-close">Close</button>
     </div>
   </dialog>

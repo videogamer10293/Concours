@@ -41,9 +41,9 @@ class RecognisingAPhoto(unittest.TestCase):
 
 class NeverTwice(PickerTest):
     def test_a_copy_is_not_shown_for_review(self):
-        self.make(car(2, "2026-01-02T00:00:00"), car(1, "2026-01-01T00:00:00", copies={1: (2, 0)}))
+        self.make(car(2, "2026-01-02T00:00:00"), car(1, "2026-01-01T00:00:00", copies={0: (2, 0)}))
         self.work()
-        self.assertEqual(len(self.review()), 5)
+        self.assertEqual(len(self.review()), 2)
         hidden, = self.picker.cards("hidden", 9)
         self.assertEqual(hidden["reason"], "Same photo as another one")
         counts = self.picker.state()["counts"]
@@ -52,7 +52,7 @@ class NeverTwice(PickerTest):
         self.assertEqual(self.picker.cards("hidden", 9)[0]["reason"], "Same photo as one you rejected")
 
     def test_deciding_about_the_copy_settles_the_first_one(self):
-        self.make(car(2, "2026-01-02T00:00:00"), car(1, "2026-01-01T00:00:00", copies={1: (2, 0)}))
+        self.make(car(2, "2026-01-02T00:00:00"), car(1, "2026-01-01T00:00:00", copies={0: (2, 0)}))
         self.work()
         first, copy = self.review()[0]["id"], self.picker.cards("hidden", 9)[0]["id"]
         self.picker.decide({copy: "approved"})
@@ -70,10 +70,11 @@ class NeverTwice(PickerTest):
 
 class AnEarlierLibrary(PickerTest):
     def test_gets_ids_and_fingerprints_and_keeps_every_decision(self):
-        self.make(car(2, "2026-01-02T00:00:00"), car(1, "2026-01-01T00:00:00", copies={1: (2, 0)}))
+        self.make(car(2, "2026-01-02T00:00:00"), car(1, "2026-01-01T00:00:00", copies={0: (2, 0)}))
         self.work()
         decided = self.review()[1]["id"]
         self.picker.decide({decided: "rejected"})
+        self.work()
         path = self.temp / "old.db"
         db = sqlite3.connect(path)
         self.picker.library.db.backup(db)
@@ -89,7 +90,7 @@ class AnEarlierLibrary(PickerTest):
         self.work()
         self.assertEqual(len(self.session.asked), asked, "the upgrade needs nothing from the website")
         self.assertEqual([card["id"] for card in self.picker.cards("rejected", 9)], [decided])
-        self.assertEqual((len(self.review()), len(self.picker.cards("hidden", 9))), (4, 1))
+        self.assertEqual((len(self.review()), len(self.picker.cards("hidden", 9))), (2, 1))
         photos = [row["photo"] for row in self.picker.library._all("SELECT photo FROM wallpapers ORDER BY photo")]
         self.assertEqual(photos[:2], ["wsupercars:Brand/1-0", "wsupercars:Brand/1-1"])
 

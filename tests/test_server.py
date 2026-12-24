@@ -22,10 +22,13 @@ class TheLocalServer(unittest.TestCase):
         self.server = Server(0)
         self.server.picker = Picker(temp / "data", Site(FakeSession([car(1, "2026-01-01T00:00:00")]), pause=0),
                                     RenderCheck(temp / "model", temp / "model.log", port=1), temp / "saved")
-        while self.server.picker.step():
-            pass
+        self.work()
         threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True).start()
         self.addCleanup(lambda: (self.server.shutdown(), self.server.server_close(), self.server.picker.stop()))
+
+    def work(self):
+        while self.server.picker.step():
+            pass
 
     def get(self, path, **headers):
         return requests.get(self.server.address + path, headers=headers, timeout=5)
@@ -38,13 +41,14 @@ class TheLocalServer(unittest.TestCase):
         for path in ("/app.js", "/style.css"):
             self.assertEqual(self.get(path).status_code, 200)
         cards = self.get("/api/cards?view=review&limit=24").json()
-        self.assertEqual(len(cards), 3)
+        self.assertEqual(len(cards), 1)
         self.assertEqual(self.get(f"/thumb/{cards[0]['id']}").content, photo(1, 0))
-        self.assertEqual(self.get("/api/state").json()["counts"]["review"], 3)
+        self.assertEqual(self.get("/api/state").json()["counts"]["review"], 1)
 
     def test_records_decisions(self):
         cards = self.get("/api/cards?view=review&limit=24").json()
         self.assertEqual(self.post("/api/decide", {"decisions": {cards[0]["id"]: "rejected"}}).json(), {"messages": []})
+        self.work()
         self.assertEqual(len(self.get("/api/cards?view=review&limit=24").json()), 2)
 
     def test_opens_the_folder_of_approved_wallpapers(self):

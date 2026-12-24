@@ -44,7 +44,7 @@ async function update() {
     if (!app.settings.screen) await setScreen();
     let wanted = inPages() ? app.batch : listed;
     if ($("preview").open) wanted = Math.max(wanted, current + 1 + LOOK_AHEAD); // the full-screen view does not stop at the end of a page
-    if (cards.length < wanted || cards.some(isSaving)) {
+    if (cards.length < wanted || cards.some(isSaving) || $("preview").open) {
       const asOf = changes;
       const found = await ask(`/api/cards?view=${view}&limit=${wanted}`);
       if (thisRound === round && asOf === changes) merge(found, wanted);
@@ -69,10 +69,18 @@ function merge(found, wanted) {
     if (card) {
       Object.assign(card.data, data);
       paintCard(card);
+    } else if (wanted && data.opened && $("preview").open) {
+      addCard(data, afterWhatIsInSight());
     } else if (cards.length < wanted) {
       addCard(data);
     }
   }
+}
+
+/** In the full-screen view, more photos of a car come soon after its first one, but never change what is in sight. */
+function afterWhatIsInSight() {
+  const next = cards.findIndex(({ data }, index) => index > current + 2 && data.decision === "new" && !data.opened);
+  return next < 0 ? cards.length : next;
 }
 
 async function setScreen() {
@@ -128,7 +136,12 @@ async function send(decisions) {
 
 async function decideCurrent(decision) {
   if (!cards.length) return;
-  const decided = decide([cards[current]], decision); // move on without waiting, so that a quick next key means the next wallpaper
+  const card = cards[current];
+  if (decision === "skipped" && card.data.decision === "approved") {
+    return say("You approved this one. To skip the rest of the car, press S on the next photo of it.");
+  }
+  const decided = decide([card], decision); // move on without waiting, so that a quick next key means the next wallpaper
+  if (decision === "skipped") leaveOut([card]);
   const later = cards.findIndex(({ data }, index) => index > current && data.decision === "new");
   if (later >= 0) moveTo(later);
   else if (!inPages() && current + 1 < cards.length) moveTo(current + 1);
@@ -137,6 +150,28 @@ async function decideCurrent(decision) {
     say("That was the last one that is ready.");
   } else if (cards.every(({ data }) => data.decision !== "new")) $("next").focus();
   await decided;
+}
+
+/** Take the undecided photos of skipped cars off the page. The app no longer lists them either. */
+function leaveOut(skipped) {
+  const here = cards[current];
+  const cars = new Set(skipped.map(({ data }) => data.car));
+  const gone = new Set(cards.filter(({ data }) => cars.has(data.car) && data.decision === "new"));
+  for (const { node } of gone) node.remove();
+  cards = cards.filter((card) => !gone.has(card));
+  current = Math.max(0, cards.indexOf(here));
+}
+
+/** One undecided photo of each car on the page. */
+function undecidedCars() {
+  return [...new Map(cards.filter(({ data }) => data.decision === "new").map((card) => [card.data.car, card])).values()];
+}
+
+async function skipOthers() {
+  if (view !== "review" || !cards.length) return;
+  await decide(undecidedCars(), "skipped");
+  focusFirst = true;
+  emptyPage();
 }
 
 async function undo() {
@@ -183,10 +218,12 @@ function show(name) {
   emptyPage();
 }
 
-function addCard(data) {
+function addCard(data, index = cards.length) {
   const node = $("card").content.firstElementChild.cloneNode(true);
   const card = { data, node };
-  const index = cards.push(card) - 1;
+  const here = () => moveTo(cards.indexOf(card));
+  $("grid").insertBefore(node, cards[index]?.node || null);
+  cards.splice(index, 0, card);
   const link = node.querySelector("a");
   link.textContent = data.title;
   link.href = data.link;
@@ -196,11 +233,11 @@ function addCard(data) {
   if (data.small) size.title = "Even the best version is smaller than your screen, so it will look a little soft.";
   const image = node.querySelector("img");
   image.src = `/thumb/${data.id}`;
-  image.addEventListener("click", () => { moveTo(index); openPreview(); });
-  node.querySelector(".approve").addEventListener("click", () => act(async () => { moveTo(index); await decideCurrent("approved"); }));
-  node.querySelector(".reject").addEventListener("click", () => act(async () => { moveTo(index); await decideCurrent("rejected"); }));
+  image.addEventListener("click", () => { here(); openPreview(); });
+  for (const [name, decision] of [["approve", "approved"], ["reject", "rejected"], ["skip", "skipped"]]) {
+    node.querySelector(`.${name}`).addEventListener("click", () => act(async () => { here(); await decideCurrent(decision); }));
+  }
   paintCard(card);
-  $("grid").append(node);
   if (index === current) {
     node.classList.add("current");
     if (focusFirst) node.focus({ preventScroll: true });
@@ -212,6 +249,7 @@ const isSaving = ({ data }) => data.decision === "approved" && !data.saved && !d
 
 function outcome({ data }) {
   if (data.decision === "rejected") return "Rejected";
+  if (data.decision === "skipped") return "Car skipped";
   if (data.decision === "approved") return data.problem ? "Not saved" : data.saved ? "Saved" : "Saving…";
   return data.reason || "";
 }
@@ -224,6 +262,9 @@ function paintCard(card) {
   tag.textContent = text;
   tag.title = data.problem || "";
   tag.classList.toggle("problem", Boolean(data.problem));
+  node.querySelector(".more").textContent = inPages() && data.others ? `+${data.others}` : "";
+  node.querySelector(".more").title = `${data.others} more of this car`;
+  node.querySelector(".skip").hidden = !inPages() || !data.others;
   node.querySelector(".reject").textContent = data.decision === "approved" ? "Remove" : "Reject";
   node.setAttribute("aria-label", [data.title, text || "Not decided"].join(". "));
 }
@@ -266,6 +307,9 @@ function paint() {
     : undecided === 1 ? "Reject the one left and go on"
     : undecided === cards.length ? `Reject all ${undecided} and go on` : `Reject the other ${undecided} and go on`;
   for (const hint of document.querySelectorAll(".for-window")) hint.hidden = !app.window;
+  const cars = view === "review" ? undecidedCars().length : 0;
+  $("skip-others").hidden = !cars;
+  $("skip-others").textContent = cars === 1 ? "Skip this car" : undecided === cards.length ? `Skip all ${cars} cars` : `Skip the other ${cars} cars`;
   paintFiltering();
   paintEnd();
   if ($("preview").open) paintRoll();
@@ -386,7 +430,9 @@ function paintRoll() {
 
   for (const [id, node] of turning) {
     if (wanted.has(id)) continue;
-    node.dataset.place = place(cards.findIndex(({ data }) => data.id === id));
+    const index = cards.findIndex(({ data }) => data.id === id);
+    if (index < 0) node.classList.add("gone"); // its car was skipped
+    else node.dataset.place = place(index);
     turning.delete(id);
     setTimeout(() => node.remove(), 300); // when it is out of sight
   }
@@ -407,7 +453,8 @@ function paintRoll() {
     node.querySelector(".tag").textContent = outcome(one);
   }
   turnedTo = current;
-  const text = [card.data.title, card.data.size.replace("x", " × "), outcome(card) || "Not decided"].join(" · ");
+  const text = [card.data.title, card.data.size.replace("x", " × "), outcome(card) || "Not decided",
+    inPages() && card.data.others ? `${card.data.others} more of this car` : ""].filter(Boolean).join(" · ");
   if ($("preview-title").textContent !== text) $("preview-title").textContent = text;
 }
 
@@ -452,6 +499,7 @@ async function act(action) {
 
 for (const button of $("views").children) button.addEventListener("click", () => show(button.dataset.view));
 $("next").addEventListener("click", () => act(nextPage));
+$("skip-others").addEventListener("click", () => act(skipOthers));
 $("brand").addEventListener("change", (event) => {
   event.target.blur(); // so that the letter keys work again
   act(() => changeSettings({ brand: Number(event.target.value) }));
@@ -471,11 +519,14 @@ $("end-button").addEventListener("click", () => act(async () => {
 }));
 $("preview-approve").addEventListener("click", () => act(() => decideCurrent("approved")));
 $("preview-reject").addEventListener("click", () => act(() => decideCurrent("rejected")));
+$("preview-skip").addEventListener("click", () => act(() => decideCurrent("skipped")));
 $("preview-close").addEventListener("click", () => $("preview").close());
 
 const keys = {
   a: () => decideCurrent("approved"),
   x: () => decideCurrent("rejected"),
+  s: () => (inPages() ? decideCurrent("skipped") : say("Cars can only be skipped while you review them.")),
+  "shift s": skipOthers,
   u: undo,
   n: nextPage,
   " ": () => ($("preview").open ? $("preview").close() : openPreview()),
@@ -488,7 +539,8 @@ const keys = {
 };
 const previewKeys = {
   ...keys,
-  n: undefined, // it would reject wallpapers that are not on the screen
+  n: undefined, // these two would decide about wallpapers that are not on the screen
+  "shift s": undefined,
   ArrowUp: keys.a,
   ArrowDown: keys.x,
   ArrowLeft: () => (current ? moveTo(current - 1) : say("This is the first one.")),
@@ -498,7 +550,8 @@ const previewKeys = {
 document.addEventListener("keydown", (event) => {
   if (event.ctrlKey || event.metaKey || event.altKey || $("settings").open) return;
   if (event.target.closest("select, input:not([type=checkbox])")) return;
-  const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+  let key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
+  if (key === "s" && event.shiftKey) key = "shift s";
   if ((key === " " || key === "Enter") && event.target.closest("button, a, input")) return;
   const action = ($("preview").open ? previewKeys : keys)[key];
   if (!action || (key === "F11" && !app?.window)) return; // a browser has its own full screen

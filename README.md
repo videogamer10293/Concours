@@ -28,12 +28,20 @@ If no window can be opened there, the app uses your browser.
 
 ## Choose wallpapers
 
+You first see one photo of each car. A number such as **+5** next to its name says how many more there are.
+
+- **Approve or reject it**, and the other photos of that car follow. Rejecting one photo does not mean that you dislike the car.
+- **Skip the car**, and its other photos are never shown, and those that are not loaded yet never will be. It is the fastest way through cars you do not care for, and the easiest on the website. Anything you had approved of that car stays.
+
+
 | Key | What it does |
 | --- | --- |
 | `A` | Approve and save |
 | `X` | Reject |
+| `S` | Skip this car: reject the photo and show no others of the same car |
 | `Space` | Open or close the full-screen view, which shows one wallpaper at a time |
-| `N` | Reject everything you did not approve on this page, and go to the next one |
+| `N` | Reject every photo you did not decide about on this page, and go to the next one |
+| `Shift`+`S` | Skip every car you did not decide about on this page, and go to the next one |
 | `U` | Undo, as many times as you like until you close the page |
 | Arrow keys | Move around |
 | `F11` | Full screen on or off (in the app's own window) |
@@ -47,14 +55,14 @@ The full-screen view works like a card file. The wallpaper to decide about is in
 | `←` | Go back. This changes nothing by itself: the earlier choice is shown, and stays until you press `↑` or `↓` |
 | `→` | Go forward without deciding |
 
-`A`, `X`, `U` and `Space` work there too. You never have to wait for the movement to finish, and it carries on past the end of the page. You can also click a thumbnail to go to it. `N` only works on the page itself.
+`A`, `X`, `S`, `U` and `Space` work there too. You never have to wait for the movement to finish, and it carries on past the end of the page. You can also click a thumbnail to go to it. When more photos of a car arrive, they join the row behind the ones you can already see. `N` and `Shift`+`S` only work on the page itself.
 
 You can also use the mouse.
 
-- **Review** has the newest cars first. Pick a brand to see only that one. Brands follow the site's own filing, so a Ferrari tuned by Novitec is under Novitec, and Formula 1 cars are under Formula 1.
-- The bar at the top shows how far the filters are. They keep about 60 wallpapers ready for you and then rest, so the numbers stop going up until you decide about some more.
+- **Review** starts with the cars you are already deciding about, and then has the newest first. Pick a brand to see only that one. Brands follow the site's own filing, so a Ferrari tuned by Novitec is under Novitec, and Formula 1 cars are under Formula 1.
+- The bar at the top shows how far the filters are. They keep 24 wallpapers ready for you, or up to 60 when you decide quickly, and then rest, so the numbers stop going up until you decide about some more.
 - **Probably not** is where the filters put wallpapers. Nothing is thrown away, so look here if you think something is missing.
-- **Approved** and **Rejected** let you change your mind. Removing an approved wallpaper also deletes the file that the app saved. The app never changes or deletes files that were in the folder before.
+- **Approved** and **Rejected** let you change your mind. A skipped car is under **Rejected**: approve or reject its photo there, and the others follow after all. Removing an approved wallpaper also deletes the file that the app saved. The app never changes or deletes files that were in the folder before.
 
 The app saves the version that suits your screen best: sharp enough first, then the least cropped. If you would rather always have the most pixels, tick **Always download the highest resolution available** in Settings. The largest size on the site is 3840 × 2160, and not every wallpaper has it. A size shown in yellow means that even the best version is smaller than your screen, so it will look a little soft. You can change the folder and the screen size in **Settings**. The folder is `Car Wallpapers` in your Pictures folder unless you change it.
 
@@ -103,7 +111,8 @@ To remove the model, delete the `model` folder.
 ## How it treats wsupercars.com
 
 - Each thumbnail is downloaded once. The same copy is used for the filters, the page and the full-screen view.
-- It loads about 60 wallpapers ahead of you and then waits. It never goes through the whole site by itself.
+- It loads one photo of each car first, and the others only if you do not skip the car.
+- It loads 24 to 60 wallpapers ahead of you, depending on how quickly you decide, and then waits. It never goes through the whole site by itself.
 - It makes one request at a time, with a pause after each.
 - A full-size file is downloaded only when you approve a wallpaper.
 - It follows the site's `robots.txt`, takes a break when the site asks for one, and stops for an hour if the site refuses a request.

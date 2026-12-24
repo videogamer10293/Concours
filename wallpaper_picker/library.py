@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS wallpapers(
     same_as INTEGER,                        -- the wallpaper that shows the same photo and came first
     white INTEGER NOT NULL DEFAULT 0,
     render REAL,                            -- the optional model's score, empty until it has looked
-    decision TEXT NOT NULL DEFAULT 'new',   -- new, approved, rejected
+    decision TEXT NOT NULL DEFAULT 'new',   -- new, approved, rejected, or skipped for the whole car
     decided REAL,
     file TEXT,                              -- where the approved wallpaper was saved
     was_there INTEGER NOT NULL DEFAULT 0,   -- 1 if the user already had that file, so it is not the app's to delete
@@ -49,18 +49,34 @@ CREATE INDEX IF NOT EXISTS wallpapers_by_car ON wallpapers(car);
 CREATE INDEX IF NOT EXISTS wallpapers_by_decision ON wallpapers(decision, decided);
 """
 
-# The wallpapers of the chosen brand, as far as its list has been read, newest car first
-IN_BRAND = """
-    FROM wallpapers w
-    JOIN cars c ON c.id = w.car
-    JOIN car_brands b ON b.car = w.car AND b.brand = :brand
-    JOIN progress p ON p.brand = :brand AND c.date >= p.oldest
+# How the review page works through the cars of the chosen brand, newest first. Of each car it shows one photo, the
+# first that no filter sets aside. If the user approves or rejects that one, the car is `opened` and its other photos
+# follow. If the user skips the car, they never do. A photo that is not in turn is not fetched from the website.
+TURNS = """
+    WITH here AS (
+        SELECT w.id, w.car, w.position, w.decision, w.decided, w.thumb, w.same_as, w.white, c.date,
+               w.decision = 'new' AND w.thumb = 1 AND w.look IS NOT NULL AS undecided,
+               w.same_as IS NOT NULL OR (:hide_white AND w.white)
+                   OR (:hide_renders AND COALESCE(w.render, 0) >= :threshold) AS set_aside,
+               NOT :model_in_use OR w.render IS NOT NULL AS scored  -- while the model is in use, photos wait for their score
+        FROM wallpapers w
+        JOIN cars c ON c.id = w.car
+        JOIN car_brands b ON b.car = w.car AND b.brand = :brand
+        JOIN progress p ON p.brand = :brand AND c.date >= p.oldest  -- as far as the list has been read
+    ), whole AS (
+        SELECT car, MAX(decision = 'skipped') AS skipped, MAX(decision IN ('approved', 'rejected')) AS opened,
+               MIN(CASE WHEN decision IN ('approved', 'rejected') THEN decided END) AS opened_at,
+               MIN(CASE WHEN undecided AND NOT set_aside THEN position END) AS first
+        FROM here GROUP BY car
+    ), turns AS (
+        SELECT here.*, skipped, opened, opened_at,
+               undecided AND NOT set_aside AND NOT skipped AND (opened OR position = first) AS in_turn,
+               thumb = 0 AND decision = 'new' AND NOT skipped AND (opened OR first IS NULL) AS to_fetch
+        FROM here JOIN whole USING (car)
+    )
 """
-NEWEST_FIRST = " ORDER BY c.date DESC, c.id DESC, w.position"
-HIDDEN = "(w.same_as IS NOT NULL OR (:hide_white AND w.white) OR (:hide_renders AND COALESCE(w.render, 0) >= :threshold))"
-UNDECIDED = "w.decision = 'new' AND w.thumb = 1 AND w.look IS NOT NULL"
-# While the model is in use, a wallpaper waits for its score before it is shown
-READY = f"{UNDECIDED} AND NOT {HIDDEN} AND (NOT :model_in_use OR w.render IS NOT NULL)"
+# A decision that was undone comes back at the top.
+IN_ORDER = " ORDER BY t.decided IS NOT NULL DESC, t.opened DESC, t.opened_at, t.date DESC, t.car DESC, t.position"
 
 
 class Library:
@@ -135,18 +151,21 @@ class Library:
 
     # ---------- Work for the background loop ----------
 
-    def next_without_thumbnail(self) -> dict | None:
-        return self._work(f"{IN_BRAND} WHERE w.thumb = 0 AND w.decision = 'new'", NEWEST_FIRST)
+    def next_without_thumbnail(self, opened: bool = False) -> dict | None:
+        """`opened`: only the other photos of a car that the user is deciding about."""
+        return self._turn("t.to_fetch AND t.opened" if opened else "t.to_fetch")
 
     def next_unscored(self) -> dict | None:
-        return self._work(f"{IN_BRAND} WHERE {UNDECIDED} AND w.render IS NULL AND NOT {HIDDEN}", NEWEST_FIRST)
+        return self._turn("t.in_turn AND NOT t.scored", model_in_use=True)
 
     def next_to_save(self) -> dict | None:
-        return self._work("FROM wallpapers w WHERE w.decision = 'approved' AND w.file IS NULL AND w.problem IS NULL",
-                          " ORDER BY w.decided")
+        return _wallpaper(self._one("SELECT * FROM wallpapers WHERE decision = 'approved' AND file IS NULL "
+                                    "AND problem IS NULL ORDER BY decided LIMIT 1"))
 
-    def _work(self, source: str, order: str) -> dict | None:
-        return _wallpaper(self._one(f"SELECT w.* {source}{order} LIMIT 1", self._view()))
+    def _turn(self, condition: str, model_in_use: bool = False) -> dict | None:
+        return _wallpaper(self._one(
+            f"{TURNS} SELECT w.* FROM wallpapers w WHERE w.id = (SELECT t.id FROM turns t WHERE {condition} {IN_ORDER} LIMIT 1)",
+            self._view(model_in_use)))
 
     def set_thumbnail(self, wallpaper: int, white: bool) -> None:
         self._update(wallpaper, thumb=1, white=white)
@@ -198,31 +217,37 @@ class Library:
 
     def cards(self, view: str, limit: int, model_in_use: bool = False) -> list[dict]:
         if view in ("review", "hidden"):
-            source = f"{IN_BRAND} WHERE " + (READY if view == "review" else f"{UNDECIDED} AND {HIDDEN}") + NEWEST_FIRST
+            condition = "t.in_turn AND t.scored" if view == "review" else "t.undecided AND t.set_aside AND NOT t.skipped"
+            source, order = f"turns t JOIN wallpapers w ON w.id = t.id JOIN cars c ON c.id = w.car WHERE {condition}", IN_ORDER
         else:
-            source = "FROM wallpapers w JOIN cars c ON c.id = w.car WHERE w.decision = :decision ORDER BY w.decided DESC, w.id"
-        rows = self._all(f"""SELECT w.*, c.title, c.link,
-                                    (SELECT decision FROM wallpapers first WHERE first.id = w.same_as) AS copy_of {source} LIMIT :limit""",
-                         self._view(model_in_use) | {"decision": view, "limit": limit})
+            decisions = "('approved')" if view == "approved" else "('rejected', 'skipped')"
+            source = f"wallpapers w JOIN cars c ON c.id = w.car WHERE w.decision IN {decisions}"
+            order = " ORDER BY w.decided DESC, w.id"
+        opened = "t.opened" if view in ("review", "hidden") else "0"
+        rows = self._all(f"""{TURNS} SELECT w.*, c.title, c.link, {opened} AS opened,
+                                 (SELECT decision FROM wallpapers first WHERE first.id = w.same_as) AS copy_of,
+                                 (SELECT COUNT(*) FROM wallpapers other WHERE other.car = w.car AND other.id != w.id
+                                  AND other.decision = 'new' AND other.thumb >= 0) AS others
+                             FROM {source} {order} LIMIT :limit""", self._view(model_in_use) | {"limit": limit})
         return [_wallpaper(row) for row in rows]
 
     def counts(self, model_in_use: bool = False) -> dict:
-        view = self._view(model_in_use)
-        here = self._one(f"""SELECT COUNT(CASE WHEN {READY} THEN 1 END) AS review,
-                                    COUNT(CASE WHEN {UNDECIDED} AND {HIDDEN} THEN 1 END) AS hidden,
-                                    COUNT(CASE WHEN {UNDECIDED} AND w.same_as IS NULL AND :hide_white AND w.white THEN 1 END) AS white,
-                                    COUNT(CASE WHEN {UNDECIDED} AND w.same_as IS NOT NULL THEN 1 END) AS copies,
-                                    COUNT(CASE WHEN w.thumb = 1 THEN 1 END) AS checked,
-                                    COUNT(CASE WHEN w.thumb = 0 AND w.decision = 'new' THEN 1 END) AS unseen,
-                                    COUNT(CASE WHEN {UNDECIDED} AND NOT {HIDDEN} THEN 1 END) AS showable {IN_BRAND}""", view)
+        here = self._one(f"""{TURNS} SELECT
+            COUNT(CASE WHEN in_turn AND scored THEN 1 END) AS review,
+            COUNT(CASE WHEN in_turn AND scored AND opened THEN 1 END) AS following,
+            COUNT(CASE WHEN in_turn AND NOT scored THEN 1 END) AS unscored,
+            COUNT(CASE WHEN to_fetch THEN 1 END) AS unseen,
+            COUNT(CASE WHEN aside THEN 1 END) AS hidden,
+            COUNT(CASE WHEN aside AND same_as IS NOT NULL THEN 1 END) AS copies,
+            COUNT(CASE WHEN aside AND same_as IS NULL AND :hide_white AND white THEN 1 END) AS white,
+            COUNT(CASE WHEN thumb = 1 AND (scored OR set_aside OR decision != 'new') THEN 1 END) AS checked
+            FROM (SELECT *, undecided AND set_aside AND NOT skipped AS aside FROM turns)""", self._view(model_in_use))
         total = self._one("""SELECT COUNT(CASE WHEN decision = 'approved' THEN 1 END) AS approved,
-                                    COUNT(CASE WHEN decision = 'rejected' THEN 1 END) AS rejected,
+                                    COUNT(CASE WHEN decision IN ('rejected', 'skipped') THEN 1 END) AS rejected,
                                     COUNT(CASE WHEN decision = 'approved' AND file IS NULL AND problem IS NULL THEN 1 END) AS saving,
                                     COUNT(CASE WHEN decision = 'approved' AND problem IS NOT NULL THEN 1 END) AS failed
                              FROM wallpapers""")
         counts = dict(here) | dict(total)
-        counts["unscored"] = counts.pop("showable") - counts["review"]
-        counts["checked"] -= counts["unscored"]
         counts["renders"] = counts["hidden"] - counts["white"] - counts["copies"]
         return counts
 
@@ -232,8 +257,8 @@ class Library:
         with self.lock, self.db:
             for wallpaper, decision in decisions.items():
                 now = self.wallpaper(wallpaper)
-                if not now or now["decision"] == decision:
-                    continue
+                if not now or now["decision"] == decision or (now["decision"], decision) == ("approved", "skipped"):
+                    continue  # skipping a car never undoes an approval
                 if now["file"]:
                     dropped.append((now["file"], bool(now["was_there"])))
                 self.db.execute(

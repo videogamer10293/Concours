@@ -7,7 +7,7 @@ import re
 import threading
 import time
 import traceback
-from collections import Counter
+from collections import Counter, deque
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -20,14 +20,17 @@ from .render_check import ModelError, RenderCheck
 from .wsupercars import CARS_PER_PAGE, DAY, NotFound, Site, SiteError, best_first, sharpness
 
 BATCH = 24                     # wallpapers on one page
-AHEAD = 60                     # how many to have ready, so the next page is there when it is wanted
+AHEAD = 60                     # the most to have ready. Fewer are enough for someone who decides slowly: one page, and
+PACE = 60                      # as many more as were decided in this many seconds
+FOLLOWING = 8                  # how many more photos of the cars that the user opened to have ready at least
 UNATTENDED = 200               # requests to make for the review page before the user does something again
 NEW_CARS_AFTER = 12 * 60 * 60  # seconds before looking for new cars in a list again
 BRANDS_AFTER = 30 * DAY
 TRIES = 3
 VIEWS = ("review", "hidden", "approved", "rejected")
-DECISIONS = ("new", "approved", "rejected")
+DECISIONS = ("new", "approved", "rejected", "skipped")
 COPIES = {"approved": "Same photo as one you approved", "rejected": "Same photo as one you rejected",
+          "skipped": "Same photo as one you rejected",
           "new": "Same photo as another one"}
 
 
@@ -41,6 +44,7 @@ class Picker:
         self.render_check = render_check
         self.default_folder = default_folder
         self.loaded = 0            # requests made for the review page since the user last did something
+        self.decided: deque[float] = deque(maxlen=AHEAD)  # when the last decisions were made
         self.failures = Counter()  # failed tries per wallpaper since the app started
         self.problem: str | None = None
         self.stopping = False
@@ -72,6 +76,12 @@ class Picker:
         return width, height
 
     @property
+    def ahead(self) -> int:
+        """How many wallpapers to have ready: more for someone who decides quickly."""
+        since = time.monotonic() - PACE
+        return min(AHEAD, BATCH + sum(moment > since for moment in list(self.decided)))
+
+    @property
     def model_in_use(self) -> bool:
         return self.library.settings()["hide_renders"] and self.render_check.state in ("starting", "on")
 
@@ -87,14 +97,14 @@ class Picker:
             "trouble": self.site.trouble if self.site.rest_left() else self.problem,
             "model": {"state": self.render_check.state, "detail": self.render_check.detail},
             "batch": BATCH,
-            "ahead": AHEAD,
+            "ahead": self.ahead,
             "unattended": UNATTENDED,
             "version": __version__,
         }
 
     def _filtering(self, counts: dict) -> str:
         """What loading and filtering are doing: working, or why not."""
-        if counts["review"] >= AHEAD:
+        if counts["review"] >= self.ahead:
             return "resting"
         progress = self.library.progress(self.library.settings()["brand"])
         if progress and progress["finished"] and not counts["unseen"] and not counts["unscored"]:
@@ -112,6 +122,7 @@ class Picker:
                           "White background" if w["white"] and settings["hide_white"] else "Looks like a render")
             cards.append({
                 "id": w["id"], "title": w["title"], "link": w["link"], "decision": w["decision"], "reason": reason,
+                "car": w["car"], "opened": bool(w["opened"]), "others": w["others"],
                 "size": size, "small": sharpness(size, screen) < 1, "saved": bool(w["file"]), "problem": w["problem"],
             })
         return cards
@@ -122,6 +133,7 @@ class Picker:
     def decide(self, decisions: dict[int, str]) -> list[str]:
         """Record decisions and delete files that are no longer approved. Returns messages about files that stay."""
         messages = []
+        self.decided.extend(time.monotonic() for decision in decisions.values() if decision != "new")
         for file, was_there in self.library.decide(decisions):
             if was_there:
                 messages.append(f"{file} was already in the folder before you approved it, so it was not deleted.")
@@ -209,8 +221,9 @@ class Picker:
         if self._refresh_lists(brand):
             return True
         counts = self.library.counts(self.model_in_use)
-        ahead = counts["review"] + counts["unscored"]
-        return (ahead < BATCH and self._load(brand)) or self._save_one() or (ahead < AHEAD and self._load(brand))
+        ready = counts["review"] + counts["unscored"]
+        return ((counts["following"] < FOLLOWING and self._load(brand, opened=True)) or (ready < BATCH and self._load(brand))
+                or self._save_one() or (ready < self.ahead and self._load(brand)))
 
     def _recognise_one(self) -> bool:
         """Take the fingerprint of a new thumbnail, and look for the same photo among all earlier ones."""
@@ -251,13 +264,18 @@ class Picker:
         self.library.add_cars(brand, cars, caught_up=len(cars) < CARS_PER_PAGE)
         return True
 
-    def _load(self, brand: int) -> bool:
-        """One request for the review page: a missing thumbnail, or else the next cars on the list."""
+    def _load(self, brand: int, opened: bool = False) -> bool:
+        """One request for the review page: a missing thumbnail, or else the next cars on the list.
+
+        `opened`: only a thumbnail, and only of a car that the user is deciding about.
+        """
         if self.loaded >= UNATTENDED:
             return False
-        wallpaper = self.library.next_without_thumbnail()
+        wallpaper = self.library.next_without_thumbnail(opened)
         if wallpaper:
             self._fetch_thumbnail(wallpaper)
+        elif opened:
+            return False
         else:
             progress = self.library.progress(brand)
             if progress and progress["finished"]:
