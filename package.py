@@ -1,7 +1,7 @@
 """Make the packages for people without Python: python package.py
 
-It builds the app with PyInstaller into dist/, and makes an installer and a zip file from it. Windows only.
-The first run downloads what the installer needs into tools/.
+It builds the app with PyInstaller into dist/, and makes a portable zip file and an installer from it. Windows only.
+The first run downloads what they need into tools/.
 """
 
 import hashlib
@@ -25,12 +25,19 @@ NAME = "Car wallpaper picker"
 START = "import wallpaper_picker.__main__ as app; app.main()\n"
 READ_ME = f"""{NAME} {__version__}
 
-Open "{NAME}.exe". Windows may warn about an unknown publisher, because the app is not signed.
-Keep the _internal folder next to it. To update, replace this whole folder with the new one.
+Unpack the whole zip file, for example into Documents, and open "{NAME}.exe" there. Nothing is installed.
+Windows may warn about an unknown publisher, because the app is not signed.
 
-Your choices are kept apart from it, in %LOCALAPPDATA%\\{NAME}, so a new version finds them again.
-The optional render filter looks for its model in a folder named "model" there.
+Keep everything in this folder together. The app adds a folder named "data" for your choices, settings
+and thumbnails. To move the app, move this whole folder. To remove it, delete this folder.
+The wallpapers you approve are saved in Pictures, unless you choose another folder in Settings.
+
+To update: close the app, and drag the folder "{NAME}" from the new zip file to where this one is.
+Choose to replace the files. Do not delete the old folder first, because your choices are in it.
+
+The optional render filter looks for its model in a folder named "model" in this folder.
 """
+INSTALLED = "The installer adds this file. It tells the app to keep your choices in %LOCALAPPDATA% and not in this folder.\n"
 
 
 def main() -> None:
@@ -47,14 +54,16 @@ def main() -> None:
     app = dist / NAME
     (app / "Read me first.txt").write_text(READ_ME, encoding="utf-8")
     _add_licences(app / "licences")
+    shutil.copy(_webview2(), app / "_internal")
+    (build / "installed.txt").write_text(INSTALLED, encoding="utf-8")
     subprocess.run([_inno(), "/Q", f"/DVersion={__version__}", str(ROOT / "installer.iss")], check=True)
     print(dist / f"car-wallpaper-picker-{__version__}-setup.exe")
-    print(shutil.make_archive(str(dist / f"car-wallpaper-picker-{__version__}-windows"), "zip", dist, NAME))
+    print(shutil.make_archive(str(dist / f"car-wallpaper-picker-{__version__}-portable"), "zip", dist, NAME))
 
 
-def _inno() -> Path:
-    """Inno Setup's compiler, kept in tools/ and not installed on this computer. Also fetches Microsoft's setup file."""
-    compiler, webview2 = TOOLS / "inno/ISCC.exe", TOOLS / "MicrosoftEdgeWebview2Setup.exe"
+def _webview2() -> Path:
+    """Microsoft's setup file for the part that shows the window, for computers that lack it."""
+    webview2 = TOOLS / "MicrosoftEdgeWebview2Setup.exe"
     TOOLS.mkdir(exist_ok=True)
     if not webview2.exists():
         _download(WEBVIEW2, webview2)
@@ -65,6 +74,13 @@ def _inno() -> Path:
         if not signature.startswith("Valid") or "O=Microsoft Corporation" not in signature:
             webview2.unlink()
             sys.exit(f"The WebView2 setup file is not signed by Microsoft: {signature}")
+    return webview2
+
+
+def _inno() -> Path:
+    """Inno Setup's compiler, kept in tools/ and not installed on this computer."""
+    compiler = TOOLS / "inno/ISCC.exe"
+    TOOLS.mkdir(exist_ok=True)
     if not compiler.exists():
         setup = TOOLS / "innosetup.exe"
         _download(INNO, setup)

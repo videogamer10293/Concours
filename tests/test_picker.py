@@ -369,6 +369,29 @@ class SavingWallpapers(PickerTest):
         self.work()
         self.assertEqual([(c["size"], c["small"]) for c in self.review()], [("3840x2160", False), ("1920x1080", True)])
 
+    def test_a_folder_inside_the_app_moves_along_with_it(self):
+        self.make(car(1, "2026-01-01T00:00:00"))
+        self.picker.home = old = self.temp / "app"
+        self.picker.change_settings({"folder": str(old / "Wallpapers")})
+        self.work()
+        wallpaper = self.approve_first()
+        self.work()
+        self.picker.home = self.temp / "moved"
+        old.rename(self.picker.home)
+        self.assertEqual(self.picker.state()["settings"]["folder"], str(self.temp / "moved" / "Wallpapers"))
+        file = self.picker.folder / "1-0-2160.jpg"
+        self.assertTrue(file.exists())
+        self.picker.decide({wallpaper: "rejected"})
+        self.assertFalse(file.exists())
+
+    def test_the_usual_folder_is_not_tied_to_this_computer(self):
+        self.make(car(1, "2026-01-01T00:00:00"))
+        self.picker.change_settings({"folder": str(self.folder)})  # Settings always sends it along
+        self.assertIsNone(self.picker.library.settings()["folder"])
+        elsewhere = self.temp / "elsewhere"
+        self.picker.change_settings({"folder": str(elsewhere)})
+        self.assertEqual((self.picker.folder, self.picker.state()["own_folder"]), (elsewhere, None))
+
     def test_file_names_cannot_leave_the_folder(self):
         for address in ("https://x/a/..%2F..%2Fevil.jpg", "https://x/a/..%5C..%5Cevil.jpg", "https://x/a/%2e%2e"):
             name = picker_module._file_name(address)

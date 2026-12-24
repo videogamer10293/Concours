@@ -77,6 +77,33 @@ class StartingTheApp(unittest.TestCase):
         self.assertIn("used by another program", self.told.call_args[0][0])
 
 
+class WhereTheDataIs(unittest.TestCase):
+    def setUp(self):
+        self.app = Path(self.enterContext(tempfile.TemporaryDirectory())) / "app"
+        (self.app / "_internal").mkdir(parents=True)
+
+    def place(self):
+        with mock.patch.object(start, "PACKAGED", True), mock.patch("sys.executable", str(self.app / "app.exe")), \
+                mock.patch.dict(os.environ, LOCALAPPDATA=str(self.app.parent / "local")):
+            return start._place()
+
+    def test_beside_the_portable_app_but_apart_from_the_installed_one(self):
+        self.assertEqual(self.place(), (self.app, True))
+        (self.app / "_internal" / "installed.txt").touch()
+        self.assertEqual(self.place(), (self.app.parent / "local" / window.TITLE, False))
+
+    def test_not_in_a_temporary_folder(self):
+        self.assertIn("Unpack the whole zip file", start._cannot_stay(self.app / "data"))
+        self.assertFalse((self.app / "data").exists())
+
+    def test_not_where_it_cannot_write(self):
+        with mock.patch("tempfile.gettempdir", return_value=str(self.app / "elsewhere")):
+            self.assertIsNone(start._cannot_stay(self.app / "data"))
+            self.assertEqual(list((self.app / "data").iterdir()), [])
+            (self.app / "file").touch()
+            self.assertIn("cannot write there", start._cannot_stay(self.app / "file" / "data"))
+
+
 @unittest.skipUnless(os.name == "nt", "uses a feature of Windows")
 class TheModelOnWindows(unittest.TestCase):
     def test_ends_when_the_app_is_ended_by_force(self):

@@ -35,7 +35,10 @@ COPIES = {"approved": "Same photo as one you approved", "rejected": "Same photo 
 
 
 class Picker:
-    def __init__(self, data: Path, site: Site, render_check: RenderCheck, default_folder: Path):
+    def __init__(self, data: Path, site: Site, render_check: RenderCheck, default_folder: Path,
+                 home: Path | None = None):
+        """`home` is the app's folder, if it may be moved. Folders and files inside it are remembered from there."""
+        self.home = home
         self.thumbs = data / "thumbs"
         self.thumbs.mkdir(parents=True, exist_ok=True)
         self.library = Library(data / "library.db")
@@ -68,7 +71,15 @@ class Picker:
 
     @property
     def folder(self) -> Path:
-        return Path(self.library.settings()["folder"] or self.default_folder)
+        folder = self.library.settings()["folder"]
+        return self._find(folder) if folder else self.default_folder
+
+    def _find(self, path: str) -> Path:
+        return self.home / path if self.home else Path(path)  # a full path stays as it is
+
+    def _remember(self, path: Path) -> str:
+        inside = self.home and path.is_relative_to(self.home)
+        return str(path.relative_to(self.home) if inside else path)
 
     @property
     def screen(self) -> tuple[int, int]:
@@ -100,6 +111,7 @@ class Picker:
             "ahead": self.ahead,
             "unattended": UNATTENDED,
             "version": __version__,
+            "own_folder": self.home and str(self.home / "Wallpapers"),  # offered in Settings
         }
 
     def _filtering(self, counts: dict) -> str:
@@ -136,12 +148,12 @@ class Picker:
         self.decided.extend(time.monotonic() for decision in decisions.values() if decision != "new")
         for file, was_there in self.library.decide(decisions):
             if was_there:
-                messages.append(f"{file} was already in the folder before you approved it, so it was not deleted.")
+                messages.append(f"{self._find(file)} was already in the folder before you approved it, so it was not deleted.")
                 continue
             try:
-                Path(file).unlink(missing_ok=True)
+                self._find(file).unlink(missing_ok=True)
             except OSError:
-                messages.append(f"{file} could not be deleted. Is it open in another program?")
+                messages.append(f"{self._find(file)} could not be deleted. Is it open in another program?")
         self.carry_on()
         return messages
 
@@ -167,6 +179,8 @@ class Picker:
                 Path(changes["folder"]).mkdir(parents=True, exist_ok=True)
             except OSError as error:
                 raise ValueError(f"That folder cannot be used: {error.strerror}.") from error
+            folder = Path(changes["folder"])
+            changes["folder"] = None if folder == self.default_folder else self._remember(folder)
         self.library.change_settings(changes)
         if "hide_renders" in changes:
             self._use_model(changes["hide_renders"])
@@ -324,7 +338,7 @@ class Picker:
             except OSError as error:
                 self.library.not_saved(wallpaper["id"], f"Could not write to {self.folder}: {error.strerror}.")
                 return True
-            if not self.library.saved(wallpaper["id"], str(file), was_there) and not was_there:
+            if not self.library.saved(wallpaper["id"], self._remember(file), was_there) and not was_there:
                 file.unlink()
             return True
         self.library.not_saved(wallpaper["id"], "wsupercars.com no longer has this wallpaper.")

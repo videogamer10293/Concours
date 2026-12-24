@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import tempfile
 import threading
 import time
 import traceback
@@ -23,14 +24,20 @@ PACKAGED = getattr(sys, "frozen", False)  # the version that needs no Python, se
 CLOSING = 20  # seconds that a copy which was just closed may need to finish
 
 
-def _home() -> Path:
-    """Where the data and model folders are. The package keeps them apart, so that a new version finds them again."""
+def _place() -> tuple[Path, bool]:
+    """Where the data and model folders are, and whether they move along with the app.
+
+    That is the app's own folder, except for an installed app: Windows removes that folder with the app.
+    """
     if not PACKAGED:
-        return Path(__file__).resolve().parent.parent
-    return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / window.TITLE
+        return Path(__file__).resolve().parent.parent, True
+    folder = Path(sys.executable).parent
+    if (folder / "_internal/installed.txt").exists():  # only the installer adds this file
+        return Path(os.environ.get("LOCALAPPDATA") or Path.home()) / window.TITLE, False
+    return folder, True
 
 
-HOME = _home()
+HOME, PORTABLE = _place()
 
 
 def main() -> None:
@@ -45,6 +52,9 @@ def main() -> None:
         return window.close_running(sys.executable) if PACKAGED else None  # else this would be every Python program
     own_window = not (chosen.browser or chosen.no_browser)
     data = chosen.data.resolve()
+    problem = _cannot_stay(data) if PACKAGED and chosen.data == HOME / "data" else None
+    if problem:
+        return window.tell(problem)
     data.mkdir(parents=True, exist_ok=True)
     if sys.stdout is None:  # started without a terminal, so keep messages and errors in a file
         sys.stdout = sys.stderr = open(data / "app.log", "a", encoding="utf-8", buffering=1)
@@ -57,12 +67,31 @@ def main() -> None:
         window.tell(f"The app stopped because something went wrong.\n\n{traceback.format_exc(limit=-1)}")
 
 
+def _cannot_stay(data: Path) -> str | None:
+    """Why this folder cannot hold the user's choices, if so. Without this check they would be lost without a word."""
+    place, temporary = (os.path.normcase(os.path.realpath(path)) for path in (data, tempfile.gettempdir()))
+    if place.startswith(os.path.join(temporary, "")):  # some programs open a zip file's contents there, and delete them later
+        return (f"The app is in a temporary folder, where your choices would be lost.\n\nUnpack the whole zip file first, "
+                f"for example into Documents, and open the app there.\n\nIt is now in:\n{HOME}")
+    try:
+        data.mkdir(parents=True, exist_ok=True)
+        trial = data / "trial.tmp"  # not with tempfile, which tries for ever where Windows forbids writing
+        trial.write_bytes(b"")
+        trial.unlink()
+        return None
+    except OSError as error:
+        return (f"The app keeps your choices in its own folder, but it cannot write there: {error.strerror}.\n\n"
+                f"Move the whole folder to another place, such as Documents, and open the app there.\n\nIt is now in:\n{HOME}")
+
+
 def run(port: int, data: Path, own_window: bool, open_browser: bool) -> None:
+    if PACKAGED and own_window and window.webview2_is_missing() and not window.add_webview2():
+        return
     server = _server(port, own_window, open_browser)
     if not server:
         return
     server.picker = Picker(data, Site(), RenderCheck(HOME / "model", data / "model.log"),
-                           default_folder=_pictures() / "Car Wallpapers")
+                           default_folder=_pictures() / "Car Wallpapers", home=HOME if PORTABLE else None)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         server.picker.start()

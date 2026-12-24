@@ -465,12 +465,14 @@ $("preview").addEventListener("close", () => cards[current]?.node.focus());
 $("open-settings").addEventListener("click", () => {
   if (!app) return;
   $("folder-input").value = app.settings.folder;
+  $("own-folder").hidden = !app.own_folder;
   [$("screen-width").value, $("screen-height").value] = app.settings.screen || ["", ""];
   $("highest").checked = app.settings.highest;
   $("settings-error").textContent = "";
   $("version").textContent = `Version ${app.version}`;
   $("settings").showModal();
 });
+$("use-own-folder").addEventListener("click", () => { $("folder-input").value = app.own_folder; });
 $("settings-cancel").addEventListener("click", () => $("settings").close());
 $("settings-form").addEventListener("submit", async (event) => {
   event.preventDefault();

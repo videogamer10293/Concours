@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import ctypes
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
 
 TITLE = "Car wallpaper picker"
 ICON = Path(__file__).parent / "icon.ico"
+WEBVIEW2_SETUP = Path(__file__).parent.parent / "MicrosoftEdgeWebview2Setup.exe"  # only in the packages
 WEBVIEW2 = "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
 
 
@@ -44,6 +46,36 @@ def show(server, storage: Path) -> None:
         server.full_screen = None
     if too_old:
         raise NoWindow(f"The window needs Microsoft Edge WebView2, which is free: {WEBVIEW2}")
+
+
+def webview2_is_missing() -> bool:
+    """As described at https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution"""
+    import winreg
+    client = r"Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+    for root, folder in ((winreg.HKEY_LOCAL_MACHINE, "SOFTWARE"), (winreg.HKEY_CURRENT_USER, "Software")):
+        try:
+            with winreg.OpenKey(root, rf"{folder}\{client}", access=winreg.KEY_READ | winreg.KEY_WOW64_32KEY) as key:
+                if winreg.QueryValueEx(key, "pv")[0] not in ("", "0.0.0.0"):
+                    return False
+        except OSError:
+            pass
+    return True
+
+
+def add_webview2() -> bool:
+    """Offer to install WebView2 with Microsoft's own setup, which shows its progress. False if it is still missing."""
+    question = ("This computer does not have Microsoft Edge WebView2, which shows the app's window.\n\n"
+                "Install it now? It is free, comes from Microsoft and needs the internet once.")
+    if ctypes.WinDLL("user32").MessageBoxW(None, question, TITLE, 0x10024) != 6:  # yes or no, in front; 6 is yes
+        return False
+    try:
+        subprocess.run([str(WEBVIEW2_SETUP), "/install"], check=False)
+    except OSError as error:
+        print(f"WebView2 setup did not start: {error}")
+    if webview2_is_missing():
+        tell(f"WebView2 was not installed. Check your internet connection and open the app again, or get it here: {WEBVIEW2}")
+        return False
+    return True
 
 
 def _full_screen(window):

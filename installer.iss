@@ -1,5 +1,6 @@
 ; The Windows installer, made by package.py with Inno Setup.
-; It installs for one user and needs no administrator. Everything the user made stays when the app is removed.
+; It installs for one user and needs no administrator. Everything the user made stays when the app is removed:
+; the file installed.txt tells the app to keep that apart, in %LOCALAPPDATA%, instead of in its own folder.
 
 #define Name "Car wallpaper picker"
 #define Program Name + ".exe"
@@ -43,14 +44,14 @@ Type: filesandordirs; Name: "{app}\licences"
 
 [Files]
 Source: "dist\{#Name}\*"; Excludes: "Read me first.txt"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
-Source: "tools\{#WebView2}"; DestDir: "{tmp}"; Flags: deleteafterinstall; Check: WebView2IsMissing
+Source: "build\installed.txt"; DestDir: "{app}\_internal"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#Name}"; Filename: "{app}\{#Program}"
 Name: "{autodesktop}\{#Name}"; Filename: "{app}\{#Program}"; Tasks: desktopicon
 
 [Run]
-Filename: "{tmp}\{#WebView2}"; Parameters: "/silent /install"; StatusMsg: "Installing Microsoft Edge WebView2, which shows the app's window..."; Check: WebView2IsMissing
+Filename: "{app}\_internal\{#WebView2}"; Parameters: "/silent /install"; StatusMsg: "Installing Microsoft Edge WebView2, which shows the app's window..."; Check: WebView2IsMissing
 Filename: "{app}\{#Program}"; Description: "{cm:LaunchProgram,{#Name}}"; Flags: nowait postinstall skipifsilent
 
 [Code]

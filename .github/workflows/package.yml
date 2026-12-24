@@ -1,4 +1,4 @@
-# Builds the installer and the zip file for a release, and tries the installer on fresh Windows machines.
+# Builds the portable zip file and the installer for a release, and tries both on fresh Windows machines.
 # Start it by hand: gh workflow run package.yml
 name: Package
 on: workflow_dispatch
@@ -23,12 +23,15 @@ jobs:
           path: dist/car-wallpaper-picker-*
           if-no-files-found: error
 
-  install:
+  check:
     needs: build
     strategy:
       fail-fast: false
       matrix:
-        machine: [windows-2022, windows-2025, windows-11-arm]
+        include:  # the first of the two has to add WebView2 where it is missing
+          - { machine: windows-2022, order: "installer, portable" }
+          - { machine: windows-2025, order: "portable, installer" }
+          - { machine: windows-11-arm, order: "portable, installer" }
     runs-on: ${{ matrix.machine }}
     timeout-minutes: 15
     steps:
@@ -48,13 +51,21 @@ jobs:
             Start-Process -Wait $_.FullName "--uninstall --msedgewebview --system-level --force-uninstall"
           }
           exit 0
-      - name: Install, open, update and remove
+      - name: Check both packages
         shell: powershell
-        run: ./tests/check_installer.ps1 -Setup (Get-Item dist/*-setup.exe).FullName -Output "$env:GITHUB_WORKSPACE\check"
+        run: |
+          $failed = 0
+          foreach ($package in "${{ matrix.order }}" -split ", ") {
+            "== $package"
+            if ($package -eq "portable") { ./tests/check_portable.ps1 -Zip (Get-Item dist/*-portable.zip).FullName -Output "$env:GITHUB_WORKSPACE\check\portable" }
+            else { ./tests/check_installer.ps1 -Setup (Get-Item dist/*-setup.exe).FullName -Output "$env:GITHUB_WORKSPACE\check\installer" }
+            if (-not $? -or $LASTEXITCODE) { $failed++ }
+          }
+          exit $failed
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: check-${{ matrix.machine }}
           path: |
-            check/*.txt
-            check/*.png
+            check/*/*.txt
+            check/*/*.png

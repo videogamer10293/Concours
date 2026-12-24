@@ -6,11 +6,15 @@ Very white backgrounds are set aside for you. Obvious 3D renders can be too, if 
 
 ## Start it
 
-**Windows, without Python:** download the file ending in `-setup.exe` from the [latest release](https://github.com/videogamer10293/car-wallpaper-downloader/releases/latest) and open it. It installs the app for you alone, without administrator rights, and adds **Car wallpaper picker** to the Start menu. Windows may warn about an unknown publisher, because the app is not signed. If so, choose More info and then Run anyway.
+**Windows, without Python or installing anything:** download the file ending in `-portable.zip` from the [latest release](https://github.com/videogamer10293/car-wallpaper-downloader/releases/latest). Unpack the whole zip file, for example into Documents, and open `Car wallpaper picker.exe` there. Windows may warn about an unknown publisher, because the app is not signed. If so, choose More info and then Run anyway.
 
-To update, open the newer setup file. It closes the app if it is open, and keeps your choices. To remove the app, use Settings > Apps in Windows. Your choices and the wallpapers you approved stay.
+The app keeps your choices, settings and thumbnails in a folder named `data` beside it.
 
-If you would rather not install anything, take the zip file, unpack it and open `Car wallpaper picker.exe`.
+- **Move it:** close the app and move the whole folder, also to another computer. The screen size in Settings comes along, so check it there.
+- **Update it:** close the app, open the new zip file, and drag its `Car wallpaper picker` folder to where yours is. Choose to replace the files. Do not delete the old folder first, because your choices are in it.
+- **Remove it:** delete the folder. Your approved wallpapers stay, unless you chose to keep them inside it.
+
+**Windows, with an installer:** the file ending in `-setup.exe` installs the app for you alone, without administrator rights, and adds it to the Start menu. To update, open the newer setup file. To remove the app, use Settings > Apps in Windows. The installed app keeps your choices apart from the program, in `%LOCALAPPDATA%\Car wallpaper picker`, and they stay when you remove it. To take them to the portable version, copy the `data` folder from there.
 
 **From this folder:** you need [Python](https://www.python.org/downloads/) 3.9 or newer.
 
@@ -18,7 +22,7 @@ On Windows, double-click `start.bat`. The first start sets everything up in a te
 
 Close the window to stop the app, including the model. Approved wallpapers that were not saved yet are saved the next time you open it.
 
-The window uses Microsoft Edge WebView2, which most Windows 10 and 11 computers already have. If it is missing, the installer adds it, which needs the internet once. If you prefer your browser, run `.\start.bat --browser` in a terminal.
+The window uses Microsoft Edge WebView2, which most Windows 10 and 11 computers already have. If it is missing, the app offers to add it, and the installer does so by itself. Either way it needs the internet once. If you prefer your browser, run `.\start.bat --browser` in a terminal.
 
 On macOS and Linux this should work, but has only been tested on Windows 10.
 
@@ -68,7 +72,7 @@ You can also use the mouse.
 - **Probably not** is where the filters put wallpapers. Nothing is thrown away, so look here if you think something is missing.
 - **Approved** and **Rejected** let you change your mind. A skipped car is under **Rejected**: approve or reject its photo there, and the others follow after all. Removing an approved wallpaper also deletes the file that the app saved. The app never changes or deletes files that were in the folder before.
 
-The app saves the version that suits your screen best: sharp enough first, then the least cropped. If you would rather always have the most pixels, tick **Always download the highest resolution available** in Settings. The largest size on the site is 3840 × 2160, and not every wallpaper has it. A size shown in yellow means that even the best version is smaller than your screen, so it will look a little soft. You can change the folder and the screen size in **Settings**. The folder is `Car Wallpapers` in your Pictures folder unless you change it.
+The app saves the version that suits your screen best: sharp enough first, then the least cropped. If you would rather always have the most pixels, tick **Always download the highest resolution available** in Settings. The largest size on the site is 3840 × 2160, and not every wallpaper has it. A size shown in yellow means that even the best version is smaller than your screen, so it will look a little soft. You can change the folder and the screen size in **Settings**. The folder is `Car Wallpapers` in your Pictures folder unless you change it. You can also keep it inside the app's own folder. Then it moves along with the app, so point your slideshow at it again after a move.
 
 ## Use the folder as a slideshow
 
@@ -103,7 +107,7 @@ Some manufacturer pictures are so polished that nobody can tell from a thumbnail
 You need about 7 GB of free disk space and a graphics card with about 7 GB of free memory.
 
 1. Get [llama.cpp](https://github.com/ggml-org/llama.cpp), the program that runs the model. On Windows use `winget install llama.cpp`, on macOS or Linux `brew install llama.cpp`. Or unpack one of its releases into the `model` folder from step 2.
-2. Download these two files from [Qwen3-VL-8B-Instruct-GGUF](https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF) into a folder named `model`, next to this file (in the version without Python: `%LOCALAPPDATA%\Car wallpaper picker\model`):
+2. Download these two files from [Qwen3-VL-8B-Instruct-GGUF](https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF) into a folder named `model`, next to this file (next to `Car wallpaper picker.exe` in the portable version, and `%LOCALAPPDATA%\Car wallpaper picker\model` if you used the installer):
    - `Qwen3VL-8B-Instruct-Q4_K_M.gguf` (5.0 GB)
    - `mmproj-Qwen3VL-8B-Instruct-F16.gguf` (1.2 GB)
 3. Tick **Hide obvious renders** on the page.
@@ -126,7 +130,7 @@ The wallpapers are free for personal use only, so please do not publish the ones
 
 ## Your data
 
-The `data` folder (in the version without Python: `%LOCALAPPDATA%\Car wallpaper picker\data`) holds your choices, your settings, the thumbnails and `app.log`, where errors are written. Delete it to start over. Approved wallpapers stay in their own folder. When a new version changes how the library is stored, it first keeps a copy named `library-before-upgrade.db`.
+The `data` folder (beside the app, or `%LOCALAPPDATA%\Car wallpaper picker\data` if you used the installer) holds your choices, your settings, the thumbnails and `app.log`, where errors are written. Delete it to start over. Approved wallpapers stay in their own folder. When a new version changes how the library is stored, it first keeps a copy named `library-before-upgrade.db`.
 
 `.\start.bat --help` lists a few options, such as using another port.
 
@@ -138,14 +142,14 @@ The `data` folder (in the version without Python: `%LOCALAPPDATA%\Car wallpaper 
 
 The tests need Python 3.11 or newer. They use a stand-in for the website and never contact the real one.
 
-`tests/check_installer.ps1` checks a finished installer on Windows: it installs, opens, updates and removes the app. See the top of the file.
+`tests/check_portable.ps1` and `tests/check_installer.ps1` check the finished packages on Windows: they open, move, update and remove the app. See the top of each file.
 
 ## Make a release
 
 Every version with a main new feature gets a package.
 
 1. Raise `__version__` in `wallpaper_picker/__init__.py`, run the tests and commit.
-2. Push, and run `gh workflow run package.yml`. On fresh Windows machines at GitHub, it runs the tests, makes the installer and the zip file, and then installs, opens, updates and removes the app. Two of the machines are Windows Server and one is Windows 11 on ARM. It takes some minutes of the account's GitHub Actions allowance.
+2. Push, and run `gh workflow run package.yml`. On fresh Windows machines at GitHub, it runs the tests, makes the zip file and the installer, and then checks both. Two of the machines are Windows Server and one is Windows 11 on ARM. It takes some minutes of the account's GitHub Actions allowance.
 3. When it has passed, get the two files with `gh run download <run> -n packages`, tag the commit `v<version>`, push the tag and add both files to a GitHub release.
 
 To make them on your own computer instead, run `python -m pip install -r requirements.txt pyinstaller` once, in an environment of its own, and then `python package.py`. The files appear in `dist`.
