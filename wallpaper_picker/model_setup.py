@@ -6,8 +6,10 @@ SHA-256 is not used. A download that was interrupted goes on where it stopped, a
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import io
+import os
 import re
 import shutil
 import subprocess
@@ -268,6 +270,8 @@ class ModelSetup:
     def _cards(self) -> list[tuple[str, int]]:
         """The graphics cards that the program can use, with their memory in MiB."""
         self.step = "testing"
+        if os.name == "nt":  # have Windows answer NO_RUNTIME at once, instead of waiting behind an error message of its own
+            ctypes.windll.kernel32.SetErrorMode(1)  # SEM_FAILCRITICALERRORS, which the programs that the app starts inherit
         try:
             answer = subprocess.run([self.model.server, "--list-devices"], capture_output=True, text=True, errors="replace", timeout=60,
                                     stdin=subprocess.DEVNULL, creationflags=NO_TERMINAL)

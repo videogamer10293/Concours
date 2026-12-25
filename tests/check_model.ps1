@@ -54,11 +54,11 @@ Ask-Model "start" | Out-Null
 $setup = Wait-ForSetup 5
 Check "warns before the large download: $($setup.weak)" ($setup.weak -and $setup.state -eq "partly" -and -not $setup.problem)
 Check "and has only downloaded the program" (-not (Get-ChildItem $model -Filter *.gguf*))
-$server = "$model\program\llama-server.exe"
 Rename-Item "$model\program\msvcp140.dll" "msvcp140.away"
-$bare = Run $server "--version"
+Ask-Model "start" | Out-Null
+$setup = Wait-ForSetup 2
 Rename-Item "$model\program\msvcp140.away" "msvcp140.dll"
-Check "the program does need the C++ files that the app added: error $('{0:X}' -f $bare) without them" ($bare -ne 0)
+Check "without the C++ files that the app added, it says: $($setup.problem)" ($setup.problem -like "*Visual C++ Redistributable*")
 
 $start = Get-Date
 Ask-Model "anyway" | Out-Null
