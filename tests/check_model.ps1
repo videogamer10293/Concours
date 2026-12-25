@@ -26,7 +26,7 @@ function Ask-Model($action) {
 }
 function Wait-ForSetup($minutes) {
     $until = (Get-Date).AddMinutes($minutes)
-    $last = ""
+    $last, $setup = "", $null
     do {
         Start-Sleep 2
         if ($app.HasExited) { throw "The app has stopped with exit code $($app.ExitCode)." }
@@ -38,7 +38,7 @@ function Wait-ForSetup($minutes) {
         $now = "$($setup.step) $([math]::Floor(4 * $setup.there / $setup.size) * 25)%"
         if ($now -ne $last) { Write-Host "      $(Get-Date -Format HH:mm:ss) $now" }
         $last = $now
-    } while ($setup.state -eq "working" -and (Get-Date) -lt $until)
+    } while ((-not $setup -or $setup.state -eq "working") -and (Get-Date) -lt $until)
     $setup
 }
 
