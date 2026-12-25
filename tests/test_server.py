@@ -92,7 +92,7 @@ class TheLocalServer(unittest.TestCase):
         self.assertEqual(self.get("/api/cards?view=secrets&limit=1").status_code, 400)
         for body in ([], {"decisions": {"1": "maybe"}}, {"decisions": {"x": "new"}}):
             self.assertEqual(self.post("/api/decide", body).status_code, 400, body)
-        for body in ({"folder": "relative/path"}, {"screen": [0, 1]}, {"hide_white": "yes"}, {"brand": 999}, {"other": 1},
+        for body in ({"folder": "relative/path"}, {"screen": [0, 1]}, {"hide_white": "yes"}, {"brands": [999]}, {"brands": 11}, {"hidden_brands": [True]}, {"existing": "relative"}, {"other": 1},
                      {"without": {"review": ["elsewhere"]}}, {"without": {"settings": []}}, {"alphacoders_key": "two words"}):
             self.assertEqual(self.post("/api/settings", body).status_code, 400, body)
 

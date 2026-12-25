@@ -1,13 +1,16 @@
+import ctypes
 import io
 import sqlite3
+import sys
 import unittest
+from unittest.mock import patch
 
 from PIL import Image, ImageDraw, ImageEnhance
 
 from tests.fake_site import car, photo
 from tests.test_picker import PickerTest
 from wallpaper_picker import looks
-from wallpaper_picker.library import Library
+from wallpaper_picker.library import ALL_BRANDS, Library
 
 
 def image(data):
@@ -39,6 +42,18 @@ class RecognisingAPhoto(unittest.TestCase):
             self.assertFalse(same(closed, opened))
 
 
+    def test_the_quick_search_finds_the_same_as_comparing_with_each(self):
+        some = {n: looks.fingerprint(image(photo(n, 0))) for n in range(60)} | {60: []}
+        for n in (3, 40):
+            some[100 + n] = looks.fingerprint(image(photo(n, 0, size=(300, 188), quality=50)))
+        album = looks.Album(some)
+        for look in some.values():
+            self.assertEqual(list(album.like(look)), [n for n, other in some.items() if look and other and looks.could_match(look, other)])
+        self.assertEqual(list(album.like(some[3])), [3, 103])
+        album.remove(3)
+        self.assertEqual(list(album.like(some[3])), [103])
+
+
 class NeverTwice(PickerTest):
     def test_a_copy_is_not_shown_for_review(self):
         self.make(car(2, "2026-01-02T00:00:00"), car(1, "2026-01-01T00:00:00", copies={0: (2, 0)}))
@@ -65,11 +80,13 @@ class NeverTwice(PickerTest):
         self.make(car(1, "2026-01-01T00:00:00"))
         self.work()
         self.picker.decide({card["id"]: "rejected" for card in self.review()})
-        self.assertEqual(self.picker.looks, {number: looks.from_text(look) for number, look in self.picker.library.looks().items()})
+        self.assertEqual(self.picker.looks.looks, {number: looks.from_text(look) for number, look in self.picker.library.looks().items()})
 
 
 # What a library was like in earlier versions, by its number
-VERSION_1 = """
+VERSION_2 = """
+    ALTER TABLE wallpapers DROP COLUMN have; DROP TABLE existing; DROP TABLE robots; DROP INDEX wallpapers_without_look; PRAGMA user_version = 2;"""
+VERSION_1 = VERSION_2 + """
     DROP INDEX cars_by_number; ALTER TABLE cars DROP COLUMN site; ALTER TABLE cars DROP COLUMN number;
     ALTER TABLE wallpapers DROP COLUMN is_car; ALTER TABLE wallpapers DROP COLUMN art;
     CREATE TABLE old(brand INTEGER PRIMARY KEY, newest TEXT NOT NULL, oldest TEXT NOT NULL, finished INTEGER NOT NULL, checked REAL NOT NULL);
@@ -93,7 +110,7 @@ class AnEarlierLibrary(PickerTest):
         db.executescript(earlier)
         db.close()
         self.picker.library.close()
-        self.picker.library, self.picker.looks = Library(path), {}
+        self.picker.library, self.picker.looks = Library(path), looks.Album()
         self.assertTrue((self.temp / "old-before-upgrade.db").exists())
         return decided
 
@@ -122,6 +139,104 @@ class AnEarlierLibrary(PickerTest):
             self.picker.library.db.execute("UPDATE progress SET checked = 0")
         self.work()
         self.assertIn("Car 3 – GT", [card["title"] for card in self.review()])
+
+
+    def test_the_brand_that_was_chosen_stays_chosen(self):
+        self.upgrade(VERSION_2 + "INSERT OR REPLACE INTO settings VALUES ('brand', '11');"
+                     "INSERT INTO cars(date, title, link, site, number) VALUES ('2026', '2024 Ferrari 296 at Spa', '', 'supercars.net', '7');")
+        settings = self.picker.library.settings()
+        self.assertEqual((settings["brands"], "brand" in settings), ([11], False))
+        self.assertEqual({row["brand"] for row in self.picker.library._all(
+            "SELECT b.brand FROM car_brands b JOIN cars c ON c.id = b.car WHERE c.number = '7'")} - {ALL_BRANDS}, {11})
+        self.work()
+        self.assertTrue(self.review())
+
+
+class PicturesTheUserAlreadyHas(PickerTest):
+    def put(self, folder, number, position=0, size=(1600, 1000)):
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{number}-{position}.jpg").write_bytes(photo(number, position, size=size))
+
+    def make(self, *cars):
+        super().make(*cars or [car(n, f"2026-01-0{n}T00:00:00", wallpapers=1) for n in (1, 2, 3)])
+        self.mine = self.temp / "mine"
+
+    def titles(self, view="review"):
+        return sorted(card["title"][:5] for card in self.picker.cards(view, 9))
+
+    def test_are_not_shown_for_review(self):
+        self.make()
+        self.put(self.folder, 1)               # in the folder for approved wallpapers
+        self.put(self.mine / "2025", 2)        # and somewhere else, in a folder inside it
+        self.picker.change_settings({"existing": str(self.mine)})
+        self.work()
+        self.assertEqual((self.titles(), self.titles("hidden")), (["Car 3"], ["Car 1", "Car 2"]))
+        self.assertEqual({card["reason"] for card in self.picker.cards("hidden", 9)}, {"You already have this one"})
+        state = self.picker.state()
+        self.assertEqual((state["existing"], state["counts"]["have"], state["settings"]["existing"]), ({"known": 2, "left": 0}, 2, str(self.mine)))
+
+    def test_are_also_found_among_what_was_loaded_before_and_come_back_with_the_setting_off(self):
+        self.make()
+        self.work()
+        self.put(self.mine, 2)
+        self.picker.change_settings({"existing": str(self.mine)})
+        self.work()
+        self.assertEqual(self.titles(), ["Car 1", "Car 3"])
+        self.picker.change_settings({"existing": None})
+        self.work()
+        self.assertEqual((len(self.titles()), self.picker.state()["existing"]["known"]), (3, 0))
+
+    def test_only_new_and_changed_files_are_looked_at_again(self):
+        self.make()
+        self.put(self.mine, 2)
+        self.put(self.mine, 9)
+        self.put(self.mine, 8, size=(390, 244))  # too small to be a wallpaper
+        (self.mine / "broken.png").write_bytes(b"not a picture")
+        self.picker.change_settings({"existing": str(self.mine)})
+        self.work()
+        self.picker._search_folders()
+        self.assertEqual(len(self.picker.to_look_at), 0)
+        (self.mine / "2-0.jpg").write_bytes(photo(1, 0, size=(1700, 1000)))
+        self.picker._search_folders()
+        self.assertEqual([file.name for file in self.picker.to_look_at], ["2-0.jpg"])
+        self.work()
+        self.assertEqual(self.titles("hidden"), ["Car 1"])
+
+    @unittest.skipUnless(sys.platform == "win32", "only Windows marks files this way")
+    def test_files_that_are_only_in_the_cloud_are_not_downloaded(self):
+        self.make()
+        self.put(self.mine, 1)
+        self.put(self.mine, 2)
+        ctypes.windll.kernel32.SetFileAttributesW(str(self.mine / "1-0.jpg"), 0x1000)  # as OneDrive marks them
+        self.picker.change_settings({"existing": str(self.mine)})
+        self.picker._search_folders()
+        self.assertEqual([file.name for file in self.picker.to_look_at], ["2-0.jpg"])
+
+    def test_a_picture_that_cannot_be_read_is_left_out_and_the_others_follow(self):
+        self.make()
+        self.put(self.mine, 1)
+        self.put(self.mine, 2)
+        self.picker.change_settings({"existing": str(self.mine)})
+        self.picker.look_at_existing()  # this only finds the files
+        with patch("wallpaper_picker.picker._open_small", side_effect=RuntimeError):
+            self.assertRaises(RuntimeError, self.picker.look_at_existing)
+        self.work()
+        self.assertEqual(self.picker.state()["existing"], {"known": 1, "left": 0})
+
+    def test_what_the_app_saved_does_not_count(self):
+        self.make()
+        self.work()
+        self.picker.decide({card["id"]: "approved" for card in self.review(1)})
+        self.work()
+        self.picker._search_folders()
+        self.assertEqual((len(self.picker.to_look_at), len(self.files())), (0, 1))
+
+    def test_the_thumbnails_of_the_app_itself_are_left_out(self):
+        self.make()
+        self.work()
+        self.picker.change_settings({"existing": str(self.temp)})
+        self.work()
+        self.assertEqual((len(self.titles()), self.picker.state()["existing"]["known"]), (3, 0))
 
 
 del PickerTest  # or its tests would run here again

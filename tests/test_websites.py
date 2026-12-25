@@ -1,6 +1,7 @@
 """The websites next to wsupercars, and using several at the same time."""
 
 import json
+import time
 import unittest
 
 
@@ -220,7 +221,7 @@ class SeveralWebsites(PickerTest):
         self.assertEqual((set(self.sites()), len(self.review())), ({"wsupercars"}, BATCH))
         self.assertIn("Wallhaven asked for a break", state["trouble"])
         self.assertEqual(len([url for url, _ in self.wallhaven.asked if "robots" not in url]), 1)
-        self.assertGreater(self.picker._nap(), 50)
+        self.assertGreater(self.picker.sites["wallhaven"].rest_left(), 50)
 
     def test_waits_when_every_website_needs_a_break(self):
         self.make(cars=3, photos=3)
@@ -262,10 +263,40 @@ class SeveralWebsites(PickerTest):
         self.assertEqual(self.wallhaven.lists()[-1]["atleast"], "3840x2160")
         self.assertEqual([card["id"] for card in self.review()], before)
 
+    def test_a_slow_website_does_not_hold_up_the_others(self):
+        self.make()
+        answer = self.wallhaven.get
+        self.wallhaven.get = lambda *arguments, **options: (time.sleep(1), answer(*arguments, **options))[1]
+        self.picker.start()
+        until = time.monotonic() + 10
+        while len(self.review()) < BATCH and time.monotonic() < until:
+            time.sleep(0.02)
+        self.assertEqual(set(self.sites()), {"wsupercars"})
+        self.assertLess(time.monotonic(), until - 8)
+        while "Wallhaven" not in self.sites() and time.monotonic() < until:
+            time.sleep(0.02)
+        self.assertIn("Wallhaven", self.sites())
+
+    def test_robots_txt_is_kept_for_a_day_also_after_a_restart(self):
+        self.make(cars=2, photos=2)
+        self.work()
+        count, with_card = self.session.count("robots.txt"), self.review()
+        self.assertTrue(count and with_card)
+        self.picker.stop()
+        self.picker = Picker(self.temp / "more", [WSupercars(self.session, 0)], self.model, self.folder)
+        self.addCleanup(self.picker.stop)
+        self.picker.full_picture(with_card[-1]["id"])
+        self.assertEqual(self.session.count("robots.txt"), count)
+        self.assertGreater(self.session.count("/wallpapers-regular/"), 0)
+        self.picker.sites["wsupercars"].rules.clear()
+        self.picker.library.keep_robots("www.wsupercars.com", time.time() - 90_000, "User-agent: *\nDisallow: /\n")
+        self.picker.sites["wsupercars"].thumbnail("https://www.wsupercars.com/thumbnails/Brand/1-0.jpg")
+        self.assertEqual(self.session.count("robots.txt"), count + 1, "the old copy is not used any more")
+
     def test_a_brand_is_searched_everywhere(self):
         self.make()
         self.work()
-        self.picker.change_settings({"brand": FERRARI})
+        self.picker.change_settings({"brands": [FERRARI]})
         self.work()
         self.assertIn('+"Ferrari"', self.wallhaven.lists()[-1]["q"])
 
@@ -289,11 +320,7 @@ class PhotosOfCarsOnly(SeveralWebsites):
     def test_sets_art_and_other_things_aside_but_only_from_those_websites(self):
         self.make(cars=3, photos=4, model=self.Judge())
         self.assertTrue(self.picker.state()["settings"]["only_photos"], "on by itself if there is a model")
-        self.picker.start()
-        self.picker.stopping = True
-        self.picker.wake.set()
-        self.picker.thread.join(5)
-        self.picker.stopping = False
+        self.picker._use_model()  # as when the app starts
         self.work()
         self.assertEqual([(card["site"], card["reason"]) for card in self.picker.cards("hidden", 9)],
                          [("Wallhaven", "Looks like art"), ("Wallhaven", "No real car")])

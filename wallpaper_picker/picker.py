@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import io
+import os
 import re
 import threading
 import time
 import traceback
 from collections import Counter, deque
 from pathlib import Path
+from typing import Callable
 from urllib.parse import unquote, urlsplit
 
 from PIL import Image
@@ -33,10 +35,16 @@ TRIES = 3
 VIEWS = ("review", "hidden", "approved", "rejected")
 DECISIONS = ("new", "approved", "rejected", "skipped")
 MOST_FILTERS = 20              # of the user's own
+FEWEST_DECISIONS = 10          # for a brand to be in the statistics. With fewer, its share says little
+MOST_EXISTING = 20_000         # pictures to look through in the user's folders, in case they choose a whole drive
+SMALLEST_EXISTING = 800        # pixels wide. Smaller ones are no wallpapers
+IN_THE_CLOUD = 0x401000         # how Windows marks files that OneDrive would have to download first
+PICTURES = (".jpg", ".jpeg", ".png", ".webp", ".bmp")
 COPIES = {"approved": "Same photo as one you approved", "rejected": "Same photo as one you rejected",
           "skipped": "Same photo as one you rejected",
           "new": "Same photo as another one"}
-REASONS = {"white": "White background", "no car": "No real car", "art": "Looks like art", "render": "Looks like a render"}
+REASONS = {"have": "You already have this one", "white": "White background", "no car": "No real car", "art": "Looks like art",
+           "render": "Looks like a render"}
 
 
 class Picker:
@@ -48,34 +56,49 @@ class Picker:
         self.thumbs.mkdir(parents=True, exist_ok=True)
         self.sites = {site.name: site for site in sites}
         self.library = Library(data / "library.db", mixed=" ".join(site.name for site in sites if site.mixed))
-        self.looks = {wallpaper: looks.from_text(look) for wallpaper, look in self.library.looks().items()}
+        self.looks = looks.Album({wallpaper: looks.from_text(look) for wallpaper, look in self.library.looks().items()})
+        self.existing = looks.Album({one["id"]: looks.from_text(one["look"]) for one in self.library.existing().values()})
+        self.matching = threading.Lock()  # held while a new picture is compared and added to one of these two
+        self.to_look_at: deque[Path] = deque()  # pictures in the user's own folders
+        self.search_folders = True
         self.model = model
         self.setup = ModelSetup(model, runtime, when_tested=self._tested)
         self.default_folder = default_folder
         self.loaded = 0            # requests made for the review page since the user last did something
         self.decided: deque[float] = deque(maxlen=AHEAD)  # when the last decisions were made
         self.last_turn: dict[str, float] = {}  # when something was last loaded from each website
+        self.turns = Counter()     # how often that was
+        self.loading = Counter()   # thumbnails that are on their way from each website
         self.failures = Counter()  # failed tries per wallpaper since the app started
-        self.problem: str | None = None
+        self.problems: dict[str, str] = {}  # what went wrong in each worker, until it works again
         self.stopping = False
-        self.wake = threading.Event()
-        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.news = 0              # goes up whenever there may be something new to do
+        self.changed = threading.Condition()
+        for site in sites:
+            site.memory = self.library
+        # Each website has a worker of its own, so while one waits for its pause, the others and the model go on
+        self.threads = [threading.Thread(target=self._run, args=work, daemon=True) for work in (
+            ("checks", self.check, self._until_model), ("folders", self.look_at_existing, lambda: None),
+            *((site.name, lambda site=site: self.load(site), lambda site=site: site.rest_left() or None) for site in sites))]
         self._set_up_sites()
         if self.library.settings()["only_photos"] is None and model.installed:
             self.library.change_settings({"only_photos": True})
 
     def start(self) -> None:
         self._use_model()
-        self.thread.start()
+        for thread in self.threads:
+            thread.start()
 
     def stop(self) -> None:
         self.stopping = True
-        self.wake.set()
+        self._tell()
         self.setup.close()
-        if self.thread.is_alive():
-            self.thread.join(5)
+        until = time.monotonic() + 5
+        for thread in self.threads:
+            if thread.is_alive():
+                thread.join(max(0.0, until - time.monotonic()))
         self.model.stop()
-        if not self.thread.is_alive():
+        if not any(thread.is_alive() for thread in self.threads):
             self.library.close()
 
     # ---------- What the page can ask for ----------
@@ -129,19 +152,22 @@ class Picker:
         found = {view: {name: self._total(by_site, view, name) for name in FOUND} for view in ("review", "hidden")}
         filtering = self._filtering(by_site)
         settings = self.library.settings()
+        existing = settings["existing"]
         without, key = settings.pop("without"), settings.pop("alphacoders_key")
         return {
             "counts": counts | self.library.saving(),
             "found": found,  # by the filters
             "brands": self.library.brands(),
-            "settings": settings | {"folder": str(self.folder), "has_alphacoders_key": bool(key),
+            "settings": settings | {"folder": str(self.folder), "existing": str(self._find(existing)) if existing else "", "has_alphacoders_key": bool(key),
                                     "only_photos": bool(settings["only_photos"])},
             "websites": [{"name": site.name, "title": site.title, "mixed": site.mixed, "ready": site.ready}
                          for site in self.sites.values()],
             "without": {view: without.get(view, []) for view in VIEWS},
             "filtering": filtering,
             "loading": "ready" if counts["review"] >= BATCH else filtering,
-            "trouble": " ".join([site.trouble for site in self._chosen("review") if site.rest_left()]) or self.problem,
+            "trouble": " ".join([site.trouble for site in self._chosen("review") if site.rest_left()])
+            or next(iter(self.problems.values()), None),
+            "existing": {"known": len(self.existing.looks), "left": len(self.to_look_at)},
             "model": {"state": self.model.state, "detail": self.model.detail},
             "setup": self.setup.state(),
             "filters": self._filters(),
@@ -160,6 +186,12 @@ class Picker:
     def _total(self, by_site: dict, view: str, *names: str) -> int:
         return sum(by_site.get(site, {}).get(name, 0) for site in self._names(view) for name in names)
 
+    def statistics(self) -> dict:
+        found = self.library.statistics(FEWEST_DECISIONS)
+        for website in found["websites"]:
+            website["name"] = self.sites[website["name"]].title
+        return found | {"least": FEWEST_DECISIONS}
+
     def _filtering(self, by_site: dict) -> str:
         """What loading and filtering are doing: working, or why not."""
         if self._total(by_site, "review", "review") >= self.ahead:
@@ -168,15 +200,19 @@ class Picker:
         if unscored and self.model.state == "starting":
             return "waiting"
         unfinished = [site for site in self._chosen("review") if not self._is_finished(site, by_site)]
-        if not unfinished and not unscored:
+        if not unfinished and not unscored and not self._total(by_site, "review", "unlooked"):
             return "finished"
         if self.loaded >= UNATTENDED and not unscored:
             return "paused"
         return "working" if unscored or any(not site.rest_left() for site in unfinished) else "waiting"
 
     def _is_finished(self, site: Site, by_site: dict) -> bool:
-        progress = self.library.progress(site.name, self.library.settings()["brand"])
-        return bool(progress and progress["finished"] and not by_site.get(site.name, {}).get("unseen"))
+        lists = [self.library.progress(site.name, brand) for brand in self._brands()]
+        return all(one and one["finished"] for one in lists) and not by_site.get(site.name, {}).get("unseen")
+
+    def _brands(self) -> list[int]:
+        """The brands whose lists are read."""
+        return self.library.settings()["brands"] or [ALL_BRANDS]
 
     def cards(self, view: str, limit: int) -> list[dict]:
         screen, settings = self.screen, self.library.settings()
@@ -237,8 +273,11 @@ class Picker:
                          and all(isinstance(names, list) and all(name in self.sites for name in names) for names in value.values()))
             elif name == "alphacoders_key":
                 valid = value is None or isinstance(value, str) and re.fullmatch(r"[\x21-\x7e]{8,200}", value)
-            elif name == "brand":
-                valid = value == ALL_BRANDS or any(value == brand["id"] for brand in self.library.brands())
+            elif name in ("brands", "hidden_brands"):
+                known = {brand["id"] for brand in self.library.brands()}
+                valid = isinstance(value, list) and all(type(brand) is int and brand in known for brand in value)
+            elif name == "existing":
+                valid = value is None or isinstance(value, str) and Path(value).is_absolute() and Path(value).is_dir()
             elif name == "screen":
                 valid = (isinstance(value, list) and len(value) == 2
                          and all(type(side) is int and 300 <= side <= 20000 for side in value))
@@ -248,6 +287,7 @@ class Picker:
                 valid = False
             if not valid:
                 raise ValueError({"folder": "Enter the full path of a folder.",
+                                  "existing": "There is no such folder. Enter the full path of a folder with wallpapers, or leave this empty.",
                                   "screen": "Enter the width and height of your screen in pixels.",
                                   "alphacoders_key": "That does not look like a key of Alpha Coders."}.get(name, "Unknown setting."))
         if "folder" in changes:
@@ -257,6 +297,8 @@ class Picker:
                 raise ValueError(f"That folder cannot be used: {error.strerror}.") from error
             folder = Path(changes["folder"])
             changes["folder"] = None if folder == self.default_folder else self._remember(folder)
+        if changes.get("existing"):
+            changes["existing"] = self._remember(Path(changes["existing"]))
         if "without" in changes:
             changes["without"] = self.library.settings()["without"] | changes["without"]
         new_screen = "screen" in changes and changes["screen"] != self.library.settings()["screen"]
@@ -268,6 +310,8 @@ class Picker:
                     self.library.read_again(site.name)
         if {"hide_renders", "only_photos", "without"} & set(changes):
             self._use_model()
+        if {"folder", "existing"} & set(changes):
+            self.search_folders = True
         self.carry_on()
 
     def change_filters(self, change: dict) -> None:
@@ -334,7 +378,7 @@ class Picker:
     def carry_on(self) -> None:
         """The user did something, so loading ahead may continue."""
         self.loaded = 0
-        self.wake.set()
+        self._tell()
 
     def _use_model(self) -> None:
         if self._model_wanted():
@@ -346,51 +390,62 @@ class Picker:
         elif self.model.state != "missing" and not self.setup.busy:  # that message stays, because it explains why the box
             self.model.stop()                                        # cannot be ticked. And the setup may be testing the model
 
-    # ---------- The background loop ----------
+    # ---------- The background work ----------
 
-    def _run(self) -> None:
+    def _run(self, name: str, step: Callable[[], bool], rest: Callable[[], float | None]) -> None:
+        """One worker. It goes on while `step` has something to do, and then waits for news, or for as long as `rest` says."""
         while not self.stopping:
-            busy = False
+            seen, busy = self.news, False
             try:
-                busy = self.step()
-                self.problem = None
+                busy = step()
+                self.problems.pop(name, None)
             except ModelError:
                 busy = True  # the model keeps its own message for the page
             except Exception as error:  # keep the app alive, but do not hide what happened
                 traceback.print_exc()
-                self.problem = f"Something went wrong: {error}"
-            if not busy:
-                self.wake.wait(self._nap())
-                self.wake.clear()
+                self.problems[name] = f"Something went wrong: {error}"
+            if busy:
+                self._tell()  # what one has done can be work for another
+                continue
+            with self.changed:
+                self.changed.wait_for(lambda: self.stopping or self.news != seen, 5 if name in self.problems else rest())
 
-    def _nap(self) -> float | None:
-        """Seconds until there may be something to do. None: until the user does something."""
-        if self.model.state == "starting":
-            return 0.5
-        return min(filter(None, (site.rest_left() for site in self.sites.values())), default=5 if self.problem else None)
+    def _tell(self) -> None:
+        with self.changed:
+            self.news += 1
+            self.changed.notify_all()
+
+    def _until_model(self) -> float | None:
+        return 0.5 if self.model.state == "starting" else None
 
     def step(self) -> bool:
-        """Do the next useful thing, at most one request to a website. False if there is nothing to do."""
-        if self._recognise_one() or self._score_one():
-            return True
-        brand = self.library.settings()["brand"]
-        sites = [site for site in self._chosen("review") if not site.rest_left()]
-        if any(self._try(site, self._refresh_lists, brand) for site in sites):
+        """A bit of everything, one after the other, for the tests. False if there is nothing to do."""
+        sites = sorted(self.sites.values(), key=lambda site: self.last_turn.get(site.name, 0))
+        return self.look_at_existing() or self.check() or any(self.load(site) for site in sites)
+
+    def check(self) -> bool:
+        """Compare a new thumbnail with the earlier ones, or else ask the model about one."""
+        return self._recognise_one() or self._score_one()
+
+    def load(self, site: Site) -> bool:
+        """Do the next useful thing with a website, at most one request. False if there is nothing to do."""
+        if site.rest_left():
+            return False
+        sites = self._chosen("review")
+        chosen = site in sites
+        if chosen and self._try(site, self._refresh_lists):
             return True
         by_site = self.library.counts(self.model_in_use)
-        ready = self._total(by_site, "review", "review", "unscored")
-        following = self._total(by_site, "review", "following")
 
-        def ready_of(site):
-            return sum(by_site.get(site.name, {}).get(name, 0) for name in ("review", "unscored"))
-        # They take turns. Each has a share of the page ready, also if another one has a long queue
-        sites.sort(key=lambda site: self.last_turn.get(site.name, 0))
-        behind = [site for site in sites if ready_of(site) < BATCH // len(sites)]
-
-        def load(which, **how):
-            return any(self._try(site, self._load, brand, **how) for site in which)
-        return ((following < FOLLOWING and load(sites, opened=True)) or load(behind) or (ready < BATCH and load(sites))
-                or self._save_one() or (ready < self.ahead and load(sites)))
+        def ready(*sites):  # with those that are still to be checked, or on their way
+            return sum(by_site.get(one.name, {}).get(name, 0) for one in sites for name in ("review", "unscored", "unlooked")) + sum(
+                self.loading[one.name] for one in sites)
+        if chosen and self._total(by_site, "review", "following") < FOLLOWING and self._try(site, self._load, opened=True):
+            return True
+        # Each has a share of the page ready, also if another one has a long queue
+        if chosen and (ready(site) < BATCH // len(sites) or ready(*sites) < BATCH) and self._try(site, self._load):
+            return True
+        return self._save_one(site) or chosen and ready(*sites) < self.ahead and self._try(site, self._load)
 
     def _try(self, site: Site, action, *arguments, **options) -> bool:
         """Do something that may need a website. If that fails, the site rests for a while and the others go on."""
@@ -403,20 +458,86 @@ class Picker:
         return True
 
     def _recognise_one(self) -> bool:
-        """Take the fingerprint of a new thumbnail, and look for the same photo among all earlier ones."""
-        wallpaper = self.library.next_without_look()
-        if not wallpaper:
+        """Take the fingerprint of a new thumbnail, and look for the same photo among all earlier ones and the user's own."""
+        with self.matching:
+            wallpaper = self.library.next_without_look()
+            if not wallpaper:
+                return False
+            number = wallpaper["id"]
+            picture = self._thumbnail_picture(number)
+            look = looks.fingerprint(picture) if picture else []
+            same = next((other for other in self.looks.like(look) if other != number and self._is_same(
+                picture, look, self._thumbnail_picture(other), self.looks.looks[other])), None)
+            have = None
+            if same is None:
+                have = next((other for other in self.existing.like(look) if self._is_same(
+                    picture, look, _open_small(self._find(self.library.existing_path(other))), self.existing.looks[other])), None)
+                self.looks.add(number, look)
+            self.library.set_look(number, looks.to_text(look), same, have)
+            return True
+
+    def _is_same(self, one: Image.Image, look: list[int], other: Image.Image | None, look_other: list[int]) -> bool:
+        return other is not None and looks.is_same(one, look, other, look_other)
+
+    def look_at_existing(self) -> bool:
+        """Take the fingerprint of one picture in the user's own folders, so that they are not asked about it on a website."""
+        if self.search_folders:
+            self.search_folders = False
+            self._search_folders()
+            return True
+        if not self.to_look_at:
             return False
-        number = wallpaper["id"]
-        picture = self._thumbnail_picture(number)
+        file = self.to_look_at.popleft()
+        try:
+            about = file.stat()
+        except OSError:  # it is gone
+            return True
+        picture = _open_small(file)
         look = looks.fingerprint(picture) if picture else []
-        same = next((other for other, known in self.looks.items() if other != number and look and known
-                     and looks.could_match(look, known) and (first := self._thumbnail_picture(other))
-                     and looks.is_same(picture, look, first, known)), None)
-        self.library.set_look(number, looks.to_text(look), same)
-        if same is None:
-            self.looks[number] = look
+        with self.matching:
+            number = self.library.add_existing(self._remember(file), about.st_size, int(about.st_mtime), looks.to_text(look))
+            self.existing.add(number, look)
+            for other in self.looks.like(look):
+                if self._is_same(picture, look, self._thumbnail_picture(other), self.looks.looks[other]):
+                    self.library.set_have(other, number)
         return True
+
+    def _search_folders(self) -> None:
+        """Find out which pictures are new in the user's folders, and forget those of a folder that is no longer chosen."""
+        other = self.library.settings()["existing"]
+        folders = [self.folder, *([self._find(other)] if other else [])]
+        known = self.library.existing()
+        gone = [one["id"] for path, one in known.items() if not any(self._find(path).is_relative_to(folder) for folder in folders)]
+        ours = self.library.saved_files()
+        found: dict[Path, None] = {}
+        for folder in folders:
+            for place, inside, files in os.walk(folder):
+                if "library.db" in files:  # the app's own thumbnails, or those of another copy of it
+                    inside.clear()
+                    continue
+                for name in files:
+                    path = Path(place, name)
+                    if not name.lower().endswith(PICTURES) or self._remember(path) in ours:
+                        continue
+                    before = known.get(self._remember(path))
+                    try:
+                        about = path.stat()
+                    except OSError:
+                        continue
+                    if getattr(about, "st_file_attributes", 0) & IN_THE_CLOUD:
+                        continue
+                    if before and (before["size"], before["modified"]) != (about.st_size, int(about.st_mtime)):
+                        gone.append(before["id"])  # there is another picture in this file now
+                    elif before:
+                        continue
+                    found[path] = None
+                if len(found) >= MOST_EXISTING or self.stopping:
+                    break
+        with self.matching:
+            for number in gone:
+                self.existing.remove(number)
+            self.library.forget_existing(gone)
+        self.to_look_at = deque(found)
 
     def _score_one(self) -> bool:
         """Ask the model about one thumbnail. As soon as one answer sets it aside, the other questions are not needed."""
@@ -442,25 +563,26 @@ class Picker:
             self.library.set_answers(wallpaper["id"], **answers)
         return True
 
-    def _refresh_lists(self, site: Site, brand: int) -> bool:
-        """Now and then, look for new brands and for new cars at the top of the list."""
+    def _refresh_lists(self, site: Site) -> bool:
+        """Now and then, look for new brands and for new cars at the top of the lists."""
         if isinstance(site, WSupercars) and time.time() - self.library.settings().get("brands_read", 0) > BRANDS_AFTER:
             self.library.set_brands(site.brands())
             self.library.change_settings({"brands_read": time.time()})
             return True
-        progress = self.library.progress(site.name, brand)
-        if not progress or not progress["newest"] or (time.time() - progress["checked"] < NEW_CARS_AFTER and not progress["checking"]):
-            return False
-        page = site.newer(self._brand(brand), progress, self.library.cars_on(site.name, brand, progress["newest"]))
-        self.library.add_newer(site.name, brand, page.cars, page.last, in_order=isinstance(site, WSupercars))
-        return True
+        for brand in self._brands():
+            progress = self.library.progress(site.name, brand)
+            if progress and progress["newest"] and (time.time() - progress["checked"] >= NEW_CARS_AFTER or progress["checking"]):
+                page = site.newer(self._brand(brand), progress, self.library.cars_on(site.name, brand, progress["newest"]))
+                self.library.add_newer(site.name, brand, page.cars, page.last, in_order=isinstance(site, WSupercars))
+                return True
+        return False
 
     def _brand(self, brand: int) -> dict | None:
         """The brands are those of wsupercars. Other websites are searched for the same name."""
         return next((one for one in self.library.brands() if one["id"] == brand), None)
 
-    def _load(self, site: Site, brand: int, opened: bool = False) -> bool:
-        """One request for the review page: a missing thumbnail, or else the next cars on the list.
+    def _load(self, site: Site, opened: bool = False) -> bool:
+        """One request for the review page: a missing thumbnail, or else the next cars on a list.
 
         `opened`: only a thumbnail, and only of a car that the user is deciding about.
         """
@@ -468,21 +590,31 @@ class Picker:
             return False
         self.last_turn[site.name] = time.monotonic()
         wallpaper = self.library.next_without_thumbnail([site.name], opened)
-        if wallpaper:
-            self._fetch_thumbnail(site, wallpaper)
-        elif opened:
+        if opened and not wallpaper:
             return False
+        lists = {} if opened else {brand: self.library.progress(site.name, brand) for brand in self._brands()}
+        unread = [brand for brand, progress in lists.items() if not progress]
+        if wallpaper and not (unread and self.turns[site.name] % 4 == 0):  # with several brands, every list gets started soon
+            self._fetch_thumbnail(site, wallpaper)
         else:
-            progress = self.library.progress(site.name, brand)
-            if progress and progress["finished"]:
+            left = [brand for brand, progress in lists.items() if progress and not progress["finished"]]
+            if not unread and not left:
                 return False
-            page = site.older(self._brand(brand), progress, progress and self.library.cars_on(site.name, brand, progress["oldest"]))
-            self.library.add_older(site.name, brand, page.cars, page.last, in_order=isinstance(site, WSupercars))
-        self.loaded += 1
+            self._read_list(site, unread[0] if unread else min(left, key=lambda brand: lists[brand]["pages"]))
+        self.turns[site.name] += 1
+        with self.changed:
+            self.loaded += 1
         return True
+
+    def _read_list(self, site: Site, brand: int) -> None:
+        """The next cars on the list of one brand."""
+        progress = self.library.progress(site.name, brand)
+        page = site.older(self._brand(brand), progress, progress and self.library.cars_on(site.name, brand, progress["oldest"]))
+        self.library.add_older(site.name, brand, page.cars, page.last, in_order=isinstance(site, WSupercars))
 
     def _fetch_thumbnail(self, site: Site, wallpaper: dict) -> None:
         """Fetch the thumbnail once. The same copy is used for the filters and on the page."""
+        self.loading[site.name] = 1
         try:
             data = site.thumbnail(wallpaper["thumb_url"])
         except NotFound:
@@ -491,16 +623,18 @@ class Picker:
             if self._failed_too_often(wallpaper["id"]):
                 self.library.no_thumbnail(wallpaper["id"], for_now=True)
             raise
+        finally:
+            self.loading[site.name] = 0
         picture = _open(data)
         if not picture:
             return self.library.no_thumbnail(wallpaper["id"])
         self._thumbnail_file(wallpaper["id"]).write_bytes(data)
         self.library.set_thumbnail(wallpaper["id"], white=is_very_white(picture))
 
-    def _save_one(self) -> bool:
+    def _save_one(self, site: Site) -> bool:
         """Download one approved wallpaper, in the best size for the user's screen or the highest there is."""
-        wallpaper = self.library.next_to_save([site.name for site in self.sites.values() if not site.rest_left()])
-        return bool(wallpaper) and self._try(self.sites[wallpaper["site"]], self._save, wallpaper)
+        wallpaper = self.library.next_to_save([site.name])
+        return bool(wallpaper) and self._try(site, self._save, wallpaper)
 
     def _best_picture(self, site: Site, wallpaper: dict) -> tuple[str, str, bytes]:
         """The size, address and contents of the best version that the website really has."""
@@ -561,6 +695,19 @@ def _open(data: bytes) -> Image.Image | None:
         picture.load()
         return picture
     except (OSError, SyntaxError, Image.DecompressionBombError):
+        return None
+
+
+def _open_small(file: Path) -> Image.Image | None:
+    """A wallpaper from the user's folder, made small. For a JPEG that is much faster than decoding all of it."""
+    try:
+        with Image.open(file) as picture:
+            if picture.width < SMALLEST_EXISTING:
+                return None
+            picture.draft("RGB", (800, 450))
+            picture.thumbnail((800, 800))
+            return picture.convert("RGB")
+    except (OSError, SyntaxError, ValueError, Image.DecompressionBombError):
         return None
 
 

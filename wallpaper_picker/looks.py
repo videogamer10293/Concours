@@ -6,6 +6,8 @@ part by part, because photos of one car in one studio can have nearly the same f
 
 from __future__ import annotations
 
+from typing import Iterator
+
 from PIL import Image, ImageChops, ImageStat
 
 # Websites crop differently, so each picture is also tried slightly smaller around its middle
@@ -14,6 +16,46 @@ MAYBE = 26      # bits of 128 that may differ in the first step...
 LIGHT = 45      # ...and how much (of 255) the brightness of any twelfth of the picture may differ
 DIFFERENT = 28  # how much (of 255) the most different part may differ in the second step...
 CONTRAST = 0.8  # ...and at most this share of the picture's own contrast, because dark pictures differ less
+
+
+class Album:
+    """The fingerprints of many pictures, to find the few that could be the same as a new one."""
+
+    def __init__(self, looks: dict[int, list[int]] | None = None):
+        self.looks: dict[int, list[int]] = {}
+        self.shapes: dict[int, list[int]] = {}  # only their first part, which rules out nearly all
+        for number, look in (looks or {}).items():
+            self.add(number, look)
+
+    def add(self, number: int, look: list[int]) -> None:
+        self.looks[number] = look
+        self.shapes[number] = [bits >> 96 for bits in look]
+
+    def remove(self, number: int) -> None:
+        self.looks.pop(number, None)
+        self.shapes.pop(number, None)
+
+    def like(self, look: list[int]) -> Iterator[int]:
+        """The pictures that could be the same, in the order in which they were added."""
+        if not look:
+            return
+        new = [bits >> 96 for bits in look]
+        whole = new[0]
+        found = []
+        for number, shapes in self.shapes.items():  # a plain loop, because this runs for every new picture
+            if not shapes:
+                continue
+            for bits in shapes:
+                if _ones(whole ^ bits) <= MAYBE:
+                    found.append(number)
+                    break
+            else:
+                other = shapes[0]
+                for bits in new:
+                    if _ones(bits ^ other) <= MAYBE:
+                        found.append(number)
+                        break
+        yield from (number for number in found if could_match(look, self.looks[number]))
 
 
 def fingerprint(picture: Image.Image) -> list[int]:
@@ -68,8 +110,11 @@ def _bits(grey: Image.Image) -> int:
     return bits << 96 | int.from_bytes(grey.resize((4, 3), Image.BOX).tobytes(), "big")
 
 
+_ones = getattr(int, "bit_count", lambda bits: bin(bits).count("1"))  # Python 3.9 does not have it
+
+
 def _differ(one: int, other: int) -> int:
-    return bin((one ^ other) >> 96).count("1")
+    return _ones((one ^ other) >> 96)
 
 
 def _light_differs(one: int, other: int) -> int:

@@ -89,7 +89,8 @@ nav button[aria-current="page"] { background: var(--raised); font-weight: 600; }
 body:not([data-view="review"], [data-view="hidden"]) .for-review,
 body:not([data-view="approved"]) .for-approved,
 body:not([data-view="model"]) .for-model,
-body[data-view="model"] :is(#websites, #grid, #end, footer) { display: none; }
+body:not([data-view="statistics"]) .for-statistics,
+body:is([data-view="model"], [data-view="statistics"]) :is(#websites, #grid, #end, footer) { display: none; }
 
 #websites { padding-bottom: 0; }
 #websites:empty { display: none; }
@@ -192,6 +193,23 @@ h3 { margin: 22px 0 6px; font-size: inherit; font-weight: 650; }
 .setup-buttons { display: flex; flex-wrap: wrap; gap: 10px; }
 #setup-folder { overflow-wrap: anywhere; }
 
+/* Statistics: a table for the websites and one for the brands, with a bar for each share */
+
+#statistics-page { width: min(860px, 100%); padding: 22px 20px 40px; }
+#statistics-page h2 { margin-bottom: 6px; font-size: 20px; }
+#rates table { width: 100%; margin: 24px 0 18px; border-collapse: collapse; }
+#rates caption { padding-bottom: 6px; font-weight: 650; text-align: left; }
+#rates :is(th, td) { padding: 5px 0; font-weight: 400; text-align: right; font-variant-numeric: tabular-nums; }
+#rates :is(th, td):first-child { width: 11em; padding-right: 14px; text-align: left; overflow-wrap: anywhere; }
+#rates thead th { border-bottom: 1px solid var(--line); color: var(--quiet); font-size: 13px; }
+#rates tbody tr:hover { background: var(--panel); }
+#rates .share { width: 4.5em; font-weight: 600; }
+#rates .of { width: 8em; color: var(--quiet); }
+#rates .scale { display: flex; justify-content: space-between; }
+#rates .bar { height: 12px; border-radius: 0 4px 4px 0; background: var(--raised); }
+#rates .bar > div { height: 100%; border-radius: inherit; background: var(--approve); }
+@media (forced-colors: active) { #rates .bar { border: 1px solid; } #rates .bar > div { background: CanvasText; forced-color-adjust: none; } }
+
 /* Dialogs */
 
 dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); }
@@ -269,6 +287,19 @@ dialog::backdrop { background: rgb(0 0 0 / 0.65); }
 #preview-title { flex: 1 1 240px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 1150px) { .preview-bar .if-room { display: none; } }
 @media (max-width: 950px) { .preview-bar .keys { display: none; } }
+
+#brands { width: min(560px, calc(100vw - 32px)); padding: 22px; }
+#brands-form { display: grid; gap: 12px; }
+#brands-form h2 { font-size: 18px; }
+#brand-search { cursor: text; }
+#brand-list { height: min(46vh, 420px); margin: 0; padding: 0 8px 0 0; overflow-y: auto; list-style: none; }
+#brand-list li { display: flex; align-items: center; gap: 6px; padding: 3px 0; border-bottom: 1px solid var(--line); }
+#brand-list span { flex: 1; }
+#brand-list button { padding: 3px 12px; }
+#brand-list button[aria-pressed="true"] { border-color: transparent; color: #111315; font-weight: 600; }
+#brand-list .show[aria-pressed="true"] { background: var(--approve); }
+#brand-list .hide[aria-pressed="true"] { background: var(--reject); }
+#brands-clear { margin-right: auto; }
 
 #filters { width: min(680px, calc(100vw - 32px)); padding: 22px; }
 #filters h2 { margin-bottom: 12px; font-size: 18px; }

@@ -67,6 +67,7 @@ class Site:
         self.rest_until = 0.0
         self.trouble: str | None = None
         self.rules: dict[str, tuple[float, RobotFileParser]] = {}  # by host: when they were read, and robots.txt itself
+        self.memory = None  # the library, which keeps them until the next start
         self.recent: OrderedDict[str, bytes] = OrderedDict()
 
     # ---------- What the app needs ----------
@@ -134,13 +135,19 @@ class Site:
     def _check_robots_txt(self, url: str) -> None:
         host = urlsplit(url).netloc
         read, rules = self.rules.get(host, (0.0, None))
-        if rules is None or time.monotonic() - read > DAY:
+        if rules is None or not 0 <= time.time() - read < DAY:
+            read, text = self.memory and self.memory.robots(host) or (0.0, "")
+            if not 0 <= time.time() - read < DAY:
+                try:
+                    text = self._ask(f"https://{host}/robots.txt").text
+                except NotFound:
+                    text = ""
+                read = time.time()
+                if self.memory:
+                    self.memory.keep_robots(host, read, text)
             rules = RobotFileParser()
-            try:
-                rules.parse(self._ask(f"https://{host}/robots.txt").text.splitlines())
-            except NotFound:
-                rules.parse([])
-            self.rules[host] = time.monotonic(), rules
+            rules.parse(text.splitlines())
+            self.rules[host] = read, rules
         if not rules.can_fetch(USER_AGENT, url):
             raise self._rest(DAY, f"{self.title} no longer allows apps like this one (robots.txt), so it has stopped there.")
 

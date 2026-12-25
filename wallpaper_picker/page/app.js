@@ -1,6 +1,7 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
+const inList = () => view !== "model" && view !== "statistics"; // these two are pages of their own, without wallpapers
 const inPages = () => view === "review" || view === "hidden"; // worked through one page at a time
 
 let view = "review";
@@ -42,7 +43,8 @@ async function update() {
   try {
     app = await ask("/api/state");
     if (!app.settings.screen) await setScreen();
-    if (view === "model") return paint();
+    if (view === "statistics" && !statistics) statistics = await ask("/api/statistics");
+    if (!inList()) return paint();
     let wanted = inPages() ? app.batch : listed;
     if ($("preview").open) wanted = Math.max(wanted, current + 1 + LOOK_AHEAD); // the full-screen view does not stop at the end of a page
     if (cards.length < wanted || cards.some(isSaving) || $("preview").open) {
@@ -93,8 +95,8 @@ async function setScreen() {
 /** `path`: filters or model. */
 async function change(path, what) {
   app = await ask(`/api/${path}`, what);
-  if (view === "model") paint();
-  else emptyPage();
+  if (inList()) emptyPage();
+  else paint();
 }
 
 async function changeSettings(changes) {
@@ -224,6 +226,7 @@ function emptyPage() {
 function show(name) {
   view = name;
   listed = 60;
+  statistics = null;
   document.body.dataset.view = name;
   emptyPage();
 }
@@ -330,19 +333,15 @@ function quiet(text) {
 let paintedWebsites = "";
 function paint() {
   paintViews();
-  if (view === "model") {
+  if (!inList()) {
     showTrouble("");
-    return paintSetup();
+    return view === "model" ? paintSetup() : paintStatistics();
   }
   const now = JSON.stringify([view, app.websites, app.without]);
   if (now !== paintedWebsites) paintWebsites(); // not every second, or a click could miss its box
   paintedWebsites = now;
   const { settings, counts, model } = app;
-  if ($("brand").length !== app.brands.length + 1) {
-    $("brand").length = 1;
-    $("brand").append(...app.brands.map(({ id, name }) => new Option(name, id)));
-  }
-  if (document.activeElement !== $("brand")) $("brand").value = settings.brand;
+  $("open-brands").textContent = describeBrands();
   $("hide-white").checked = settings.hide_white;
   $("hide-renders").checked = settings.hide_renders;
   const mixed = websites(view).filter((site) => site.mixed).map(({ title }) => title);
@@ -352,6 +351,7 @@ function paint() {
   const inUse = app.filters.filter(({ used }) => used).length;
   $("open-filters").textContent = inUse ? `Your filters (${inUse})` : "Your filters";
   if ($("filters").open) paintFilters();
+  if ($("settings").open) paintExisting();
   $("model").textContent = {
     off: "",
     missing: "No model is set up yet. See AI model above.",
@@ -399,7 +399,7 @@ function paintViews() {
 function paintFiltering() {
   const { counts, filtering, ahead, settings } = app;
   const { review } = counts;
-  const { checked, white, renders, copies, art, own, no_car: noCar } = app.found[view] || app.found.review;
+  const { checked, white, renders, copies, have, art, own, no_car: noCar } = app.found[view] || app.found.review;
   $("filtering").classList.toggle("working", filtering === "working");
   $("ready").max = ahead;
   $("ready").value = filtering === "finished" ? ahead : Math.min(review, ahead);
@@ -416,6 +416,7 @@ function paintFiltering() {
   if (noCar) found.push(`${noCar} without a real car`);
   if (art) found.push(`${art} that ${art === 1 ? "looks" : "look"} like art`);
   if (own) found.push(`${own} by your own filters`);
+  if (have) found.push(`${have} that you already have`);
   if (copies) found.push(`${copies} ${copies === 1 ? "duplicate" : "duplicates"}`);
   $("filter-found").textContent = found.length ? `${checked} checked so far. Set aside: ${found.join(", ")}.` : `${checked} loaded so far.`;
 }
@@ -430,7 +431,7 @@ function paintEnd() {
   } else if (view === "review" && cards.length < app.batch) {
     if (model.state === "starting") text = "Waiting for the model to start. This can take half a minute.";
     else if (loading === "working") text = "Loading wallpapers…";
-    if (loading === "finished" && !cards.length) text = "There is nothing more here. Choose another brand or website, or look through Probably not.";
+    if (loading === "finished" && !cards.length) text = "There is nothing more here. Choose other brands or websites, or look through Probably not.";
     if (loading === "paused") {
       text = `Paused after checking ${app.unattended} more wallpapers without filling this page.`;
       button = "Keep looking";
@@ -681,6 +682,123 @@ $("setup-remove").addEventListener("click", () => {
   }
 });
 
+// ---------- Statistics ----------
+
+let statistics = null; // asked for again each time this page is opened
+
+function paintStatistics() {
+  if (!statistics) return;
+  const { websites: sites, brands, least, too_few: tooFew } = statistics;
+  const [decided, approved] = ["decided", "approved"].map((name) => sites.reduce((sum, site) => sum + site[name], 0));
+  $("statistics-total").textContent = decided ? `You approved ${approved} of the ${decided} wallpapers you decided about, or ${percent({ decided, approved })}.`
+    : "You have not decided about any wallpapers yet.";
+  if (!decided) return $("rates").replaceChildren();
+  // Both tables have the same scale, which ends just above the largest share
+  const largest = Math.max(...[...sites, ...brands].map((one) => one.approved / one.decided));
+  const end = [0.1, 0.25, 0.5, 1].find((step) => largest <= step);
+  const about = document.createElement("p");
+  about.className = "quiet";
+  about.textContent = [
+    brands.length ? "A car can count for more than one brand, such as a tuned Nissan." : `Brands appear here once you have decided about ${least} of their wallpapers.`,
+    brands.length && tooFew ? `${tooFew} other ${tooFew === 1 ? "brand has" : "brands have"} fewer than ${least} decisions and ${tooFew === 1 ? "is" : "are"} left out.` : "",
+  ].filter(Boolean).join(" ");
+  $("rates").replaceChildren(rateTable("Websites", sites, end), ...(brands.length ? [rateTable("Brands", brands, end)] : []), about);
+}
+
+const percent = ({ decided, approved }) => {
+  const share = 100 * approved / decided;
+  return `${share && share < 10 ? share.toFixed(1) : Math.round(share)}%`;
+};
+
+function rateTable(title, rows, end) {
+  const table = document.createElement("table");
+  table.createCaption().textContent = title;
+  const head = table.createTHead().insertRow();
+  for (const text of ["", "", "Approved", ""]) {
+    const cell = document.createElement("th");
+    cell.scope = "col";
+    cell.textContent = text;
+    head.append(cell);
+  }
+  const scale = document.createElement("span");
+  scale.className = "scale";
+  scale.append(quiet("0%"), quiet(`${100 * end}%`));
+  head.cells[1].append(scale);
+  const body = table.createTBody();
+  for (const row of rows) {
+    const line = body.insertRow();
+    line.title = `${row.name}: ${row.approved} approved and ${row.decided - row.approved} not`;
+    line.insertCell().textContent = row.name;
+    const bar = document.createElement("div"); // the number is in the next cell
+    bar.className = "bar";
+    bar.append(document.createElement("div"));
+    bar.firstChild.style.width = `${(100 * row.approved) / row.decided / end}%`;
+    line.insertCell().append(bar);
+    line.insertCell().textContent = percent(row);
+    line.insertCell().textContent = `${row.approved} of ${row.decided}`;
+    line.cells[2].className = "share";
+    line.cells[3].className = "of";
+  }
+  return table;
+}
+
+// ---------- Brands ----------
+
+let brandChoice = { show: new Set(), hide: new Set() }; // in the dialog, until Done
+
+function describeBrands() {
+  const { brands: shown, hidden_brands: hidden } = app.settings;
+  const names = app.brands.filter(({ id }) => shown.includes(id) && !hidden.includes(id)).map(({ name }) => name);
+  if (!shown.length) return hidden.length ? `All brands except ${hidden.length}` : "All brands";
+  return names.length > 3 ? `${names.length} brands` : names.join(", ") || "No brands";
+}
+
+function paintBrands() {
+  const search = $("brand-search").value.trim().toLowerCase();
+  $("brand-list").replaceChildren(...app.brands.filter(({ name }) => name.toLowerCase().includes(search)).map(({ id, name }) => {
+    const row = document.createElement("li");
+    const label = document.createElement("span");
+    label.textContent = name;
+    const buttons = [["show", "Show"], ["hide", "Hide"]].map(([what, text]) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = what;
+      button.textContent = text;
+      button.setAttribute("aria-label", `${text} ${name}`);
+      button.addEventListener("click", () => {
+        const on = !brandChoice[what].has(id);
+        brandChoice.show.delete(id);
+        brandChoice.hide.delete(id);
+        if (on) brandChoice[what].add(id);
+        paint();
+      });
+      return button;
+    });
+    const paint = () => buttons.forEach((button) => button.setAttribute("aria-pressed", brandChoice[button.className].has(id)));
+    paint();
+    row.append(label, ...buttons);
+    return row;
+  }));
+}
+
+$("open-brands").addEventListener("click", () => {
+  if (!app.brands.length) return say("The list of brands is still being loaded.");
+  brandChoice = { show: new Set(app.settings.brands), hide: new Set(app.settings.hidden_brands) };
+  $("brand-search").value = "";
+  paintBrands();
+  $("brands").showModal();
+  $("brand-search").focus();
+});
+$("brand-search").addEventListener("input", paintBrands);
+$("brand-search").addEventListener("keydown", (event) => { if (event.key === "Enter") event.preventDefault(); }); // it would press Done
+$("brands-clear").addEventListener("click", () => { brandChoice = { show: new Set(), hide: new Set() }; paintBrands(); });
+$("brands-cancel").addEventListener("click", () => $("brands").close());
+$("brands-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  $("brands").close();
+  act(() => changeSettings({ brands: [...brandChoice.show], hidden_brands: [...brandChoice.hide] }));
+});
+
 // ---------- The user's own filters ----------
 
 $("open-filters").addEventListener("click", () => {
@@ -692,6 +810,10 @@ $("open-filters").addEventListener("click", () => {
   $("filter-words").focus();
 });
 $("filters-close").addEventListener("click", () => $("filters").close());
+for (const id of ["settings", "filters", "brands"]) {
+  // Otherwise the button that opened it keeps the focus, and Space opens it again.
+  $(id).addEventListener("close", () => document.activeElement.blur());
+}
 
 const describe = ({ kind, keep, text }) => `${keep ? "Show only" : "Hide"} ${kind === "title" ? "titles with" : "pictures that show"} ${text}`;
 
@@ -757,6 +879,8 @@ function openSettings(field) {
   if (!app) return;
   $("folder-input").value = app.settings.folder;
   $("own-folder").hidden = !app.own_folder;
+  $("existing-input").value = app.settings.existing;
+  paintExisting();
   $("highest").checked = app.settings.highest;
   const size = (app.settings.screen || thisScreen()).join("x");
   $("screen-size").value = size;
@@ -769,6 +893,10 @@ function openSettings(field) {
   paintKey();
   $("settings").showModal();
   if (field) $(field).focus();
+}
+function paintExisting() {
+  const { known, left } = app.existing;
+  $("existing-found").textContent = left ? `${left} pictures are still to be looked at.` : known ? `It knows ${known} of them now.` : "";
 }
 function paintKey() {
   const saved = app.settings.has_alphacoders_key && !removeKey;
@@ -798,7 +926,7 @@ $("settings-cancel").addEventListener("click", () => $("settings").close());
 $("settings-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   try {
-    const changes = { folder: $("folder-input").value.trim(), highest: $("highest").checked };
+    const changes = { folder: $("folder-input").value.trim(), existing: $("existing-input").value.trim() || null, highest: $("highest").checked };
     if (!changes.highest) changes.screen = [Number($("screen-width").value), Number($("screen-height").value)];
     const key = $("alphacoders-key").value.trim();
     if (key || removeKey) changes.alphacoders_key = key || null;
@@ -823,10 +951,6 @@ async function act(action) {
 for (const button of $("views").children) button.addEventListener("click", () => show(button.dataset.view));
 $("next").addEventListener("click", () => act(nextPage));
 $("skip-others").addEventListener("click", () => act(skipOthers));
-$("brand").addEventListener("change", (event) => {
-  event.target.blur(); // so that the letter keys work again
-  act(() => changeSettings({ brand: Number(event.target.value) }));
-});
 for (const [id, name] of [["hide-white", "hide_white"], ["hide-renders", "hide_renders"], ["only-photos", "only_photos"]]) {
   $(id).addEventListener("change", (event) => {
     event.target.blur(); // so that Space opens the full-screen view again
@@ -879,19 +1003,24 @@ const previewKeys = {
 };
 
 document.addEventListener("keydown", (event) => {
-  if (event.ctrlKey || event.metaKey || event.altKey || $("settings").open || $("filters").open) return;
+  if (event.ctrlKey || event.metaKey || event.altKey || ["settings", "filters", "brands"].some((id) => $(id).open)) return;
   if (event.target.closest("select, input:not([type=checkbox])")) return;
   let key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
   if (key === "s" && event.shiftKey) key = "shift s";
   if ((key === " " || key === "Enter") && event.target.closest("button, a, input")) return;
   const action = ($("preview").open ? previewKeys : keys)[key];
   if (!action || (key === "F11" && !app?.window)) return; // a browser has its own full screen
-  if (view === "model" && key !== "F11") return;
+  if (!inList() && key !== "F11") return;
   event.preventDefault();
   const moves = $("preview").open ? (canSkip() ? ["ArrowLeft"] : ["ArrowLeft", "ArrowRight"]) : ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
   if (event.repeat && !moves.includes(key)) return; // holding a key down must not decide about several wallpapers
   act(action);
 });
 
-update();
-setInterval(() => { if (!document.hidden) update(); }, 1000);
+/** Look for news every second, and more often while the user waits for wallpapers. */
+async function watch() {
+  if (!document.hidden) await update();
+  const waiting = view === "review" && app?.loading === "working" && cards.length < app.batch;
+  setTimeout(watch, waiting ? 250 : 1000);
+}
+watch();

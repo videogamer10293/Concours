@@ -13,6 +13,7 @@ import io
 import math
 import os
 import shutil
+import socket
 import subprocess
 import threading
 import time
@@ -78,7 +79,7 @@ class Model:
             if self.state in ("starting", "on"):
                 return
             self.detail = ""
-            if self._answers():
+            if not self._nobody_there() and self._answers():
                 self.state = "on"
                 return
             command = self._command()
@@ -142,6 +143,15 @@ class Model:
         if sum(chance.values()) < 0.5:
             raise self._fail("This model does not answer yes or no, so it cannot be used here.")
         return chance["yes"] / sum(chance.values())
+
+    def _nobody_there(self) -> bool:
+        """Whether the model's port is free. Windows says so at once, while asking there would take a second."""
+        try:
+            with socket.socket() as trial:
+                trial.bind(("127.0.0.1", int(self.url.rsplit(":", 1)[1])))
+            return True
+        except OSError:
+            return False
 
     def _answers(self) -> bool:
         try:

@@ -15,13 +15,16 @@ from .site import Car
 from .wsupercars import WSupercars, photo_id
 
 ALL_BRANDS = 0
-DEFAULTS = {"brand": ALL_BRANDS, "folder": None, "screen": None, "hide_white": True, "hide_renders": False,
+DEFAULTS = {"brands": [],             # to show only these. Empty: all
+            "hidden_brands": [],      # never to show
+            "folder": None, "existing": None,  # a folder with wallpapers that the user already has, besides the one for approved ones
+            "screen": None, "hide_white": True, "hide_renders": False,
             "highest": False,
             "only_photos": None,      # for websites that also have art. None: not until there is a model
             "without": {},            # websites that the user does not want to see, for each list
             "alphacoders_key": None}
 
-VERSION = 2  # of the tables below
+VERSION = 3  # of the tables below
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS brands(id INTEGER PRIMARY KEY, name TEXT NOT NULL);
@@ -31,6 +34,7 @@ CREATE TABLE IF NOT EXISTS cars(
     site TEXT NOT NULL, number TEXT NOT NULL  -- the website, and its own number for the car
 );
 CREATE UNIQUE INDEX IF NOT EXISTS cars_by_number ON cars(site, number);
+-- The brands of each car: those that wsupercars gives it, or that its title names, and the one it was searched for
 CREATE TABLE IF NOT EXISTS car_brands(brand INTEGER, car INTEGER, PRIMARY KEY(brand, car)) WITHOUT ROWID;
 -- How far each brand's list on each website has been read. Everything between oldest and newest is known.
 CREATE TABLE IF NOT EXISTS progress(
@@ -50,6 +54,7 @@ CREATE TABLE IF NOT EXISTS wallpapers(
     thumb INTEGER NOT NULL DEFAULT 0,       -- 0 not fetched yet, 1 saved, -1 not on the site, -2 failed today
     look TEXT,                              -- the fingerprint, see looks.py; empty until the thumbnail is there
     same_as INTEGER,                        -- the wallpaper that shows the same photo and came first
+    have INTEGER,                           -- the picture in the user's own folders that shows the same photo
     white INTEGER NOT NULL DEFAULT 0,
     render REAL,                            -- the optional model's answers, empty until it has looked: is it a render,
     is_car REAL,                            -- is it a real car,
@@ -63,6 +68,13 @@ CREATE TABLE IF NOT EXISTS wallpapers(
 CREATE UNIQUE INDEX IF NOT EXISTS wallpapers_by_photo ON wallpapers(photo);
 CREATE INDEX IF NOT EXISTS wallpapers_by_car ON wallpapers(car);
 CREATE INDEX IF NOT EXISTS wallpapers_by_decision ON wallpapers(decision, decided);
+CREATE INDEX IF NOT EXISTS wallpapers_without_look ON wallpapers(id) WHERE thumb = 1 AND look IS NULL;
+-- Pictures that the user already has, to recognise them on the websites. What was recognised stays set aside if the file is deleted.
+CREATE TABLE IF NOT EXISTS existing(
+    id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, size INTEGER NOT NULL, modified INTEGER NOT NULL,
+    look TEXT NOT NULL          -- the fingerprint, or nothing if it is too small or not a picture
+);
+CREATE TABLE IF NOT EXISTS robots(host TEXT PRIMARY KEY, read REAL NOT NULL, rules TEXT NOT NULL) WITHOUT ROWID;
 -- The user's own filters. A changed one gets a new number, because the model's answers belong to the old words.
 CREATE TABLE IF NOT EXISTS filters(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -76,14 +88,21 @@ CREATE TABLE IF NOT EXISTS answers(  -- the model's, to the filters of the kind 
 ) WITHOUT ROWID;
 """
 
-# How the review page works through the cars of the chosen brand, newest first. Of each car it shows one photo, the
+# How the review page works through the cars of the chosen brands, newest first. Of each car it shows one photo, the
 # first that no filter sets aside. If the user approves or rejects that one, the car is `opened` and its other photos
 # follow. If the user skips the car, they never do. A photo that is not in turn is not fetched from the website.
-TURNS = """
+# Only cars with something left to decide take part, so this stays fast when thousands have been decided.
+LISTED = """EXISTS (  -- as far as the list of the brand has been read
+        SELECT 1 FROM car_brands b JOIN progress p ON p.site = c.site AND p.brand = b.brand AND c.date >= p.oldest
+        WHERE b.car = c.id AND b.brand IN ({brands}))
+    AND NOT EXISTS (SELECT 1 FROM car_brands b WHERE b.car = c.id AND b.brand IN ({hidden}))"""
+OPEN = """(SELECT car FROM wallpapers WHERE decision = 'new' EXCEPT SELECT car FROM wallpapers WHERE decision = 'skipped')"""
+TURNS = f"""
     WITH filtered AS (
-        SELECT w.id, w.car, w.position, w.decision, w.decided, w.thumb, c.date, c.site,
+        SELECT w.id, w.car, w.position, w.decision, w.decided, w.thumb, w.look, c.date, c.site,
                w.decision = 'new' AND w.thumb = 1 AND w.look IS NOT NULL AS undecided,
                CASE WHEN w.same_as IS NOT NULL THEN 'copy'
+                    WHEN w.have IS NOT NULL THEN 'have'
                     WHEN :hide_white AND w.white THEN 'white'
                     WHEN :only_photos AND instr(:mixed, c.site) AND w.is_car < :threshold THEN 'no car'
                     WHEN :only_photos AND instr(:mixed, c.site) AND w.art >= :threshold THEN 'art'
@@ -99,34 +118,31 @@ TURNS = """
                :model_in_use AND :only_photos AND instr(:mixed, c.site) AND w.art IS NULL AS ask_photo,
                :model_in_use AND EXISTS (SELECT 1 FROM filters f WHERE f.used AND f.kind = 'picture' AND NOT EXISTS (
                    SELECT 1 FROM answers a WHERE a.wallpaper = w.id AND a.filter = f.id)) AS ask_own
-        FROM wallpapers w
-        JOIN cars c ON c.id = w.car
-        JOIN car_brands b ON b.car = w.car AND b.brand = :brand
-        JOIN progress p ON p.site = c.site AND p.brand = :brand AND c.date >= p.oldest  -- as far as the list has been read
+        FROM wallpapers w JOIN cars c ON c.id = w.car
+        WHERE w.car IN {OPEN} AND {LISTED}
     ), here AS (
         SELECT *, COALESCE(built_in, CASE WHEN COALESCE(by_title, by_picture) IS NOT NULL THEN 'own' END) AS reason,
                COALESCE(built_in, by_title, by_picture) IS NOT NULL AS set_aside,
                NOT ask_render AND NOT ask_photo AND NOT ask_own AS scored
         FROM filtered
     ), whole AS (
-        SELECT car, MAX(decision = 'skipped') AS skipped, MAX(decision IN ('approved', 'rejected')) AS opened,
-               MIN(CASE WHEN decision IN ('approved', 'rejected') THEN decided END) AS opened_at,
+        SELECT car, MAX(decision != 'new') AS opened, MIN(CASE WHEN decision != 'new' THEN decided END) AS opened_at,
                MIN(CASE WHEN undecided AND NOT set_aside THEN position END) AS first
         FROM here GROUP BY car
     ), turns AS (
-        SELECT here.*, skipped, opened, opened_at,
-               undecided AND NOT set_aside AND NOT skipped AND (opened OR position = first) AS in_turn,
-               thumb = 0 AND decision = 'new' AND by_title IS NULL AND NOT skipped AND (opened OR first IS NULL) AS to_fetch
+        SELECT here.*, opened, opened_at,
+               undecided AND NOT set_aside AND (opened OR position = first) AS in_turn,
+               thumb = 0 AND decision = 'new' AND by_title IS NULL AND (opened OR first IS NULL) AS to_fetch
         FROM here JOIN whole USING (car)
     )
 """
 # A decision that was undone comes back at the top.
 IN_ORDER = " ORDER BY t.decided IS NOT NULL DESC, t.opened DESC, t.opened_at, t.date DESC, t.car DESC, t.position"
 # With several websites, the page takes turns between them. By date alone, one would only follow when another is finished.
-TAKING_TURNS = f""" ORDER BY t.decided IS NOT NULL DESC, ROW_NUMBER() OVER (
-    PARTITION BY t.site, t.decided IS NOT NULL {IN_ORDER}), t.site"""
-FOUND = ("copies", "white", "no_car", "art", "renders", "own", "checked")
-COUNTED = ("review", "following", "unscored", "unseen", "hidden", "approved", "rejected", *FOUND)
+TURN = f"ROW_NUMBER() OVER (PARTITION BY t.site, t.decided IS NOT NULL {IN_ORDER})"
+TAKING_TURNS = f" ORDER BY t.decided IS NOT NULL DESC, {TURN}, t.site"
+FOUND = ("copies", "have", "white", "no_car", "art", "renders", "own", "checked")
+COUNTED = ("review", "following", "unlooked", "unscored", "unseen", "hidden", "approved", "rejected", *FOUND)
 
 
 class Library:
@@ -139,6 +155,8 @@ class Library:
         self.db.create_function("has_words", 2, has_words, deterministic=True)
         _upgrade(self.db, Path(path))
         self.db.executescript("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;" + SCHEMA + f"PRAGMA user_version = {VERSION};")
+        self.remembered: dict[str, tuple] = {}  # answers that stay the same until something is written
+        self.decisions = 0  # goes up when something changes about what was decided
         with self.db:  # thumbnails that kept failing get another chance each time the app starts
             self.db.execute("UPDATE wallpapers SET thumb = 0 WHERE thumb = -2")
 
@@ -154,6 +172,14 @@ class Library:
         with self.lock:
             return self.db.execute(sql, values).fetchone()
 
+    def _remember(self, name: str, when: tuple, ask):
+        """The answer of `ask`, which is asked again only if `when` is different from the last time."""
+        with self.lock:
+            known = self.remembered.get(name)
+            if not known or known[0] != when:
+                known = self.remembered[name] = when, ask()
+            return known[1]
+
     # ---------- Settings ----------
 
     def settings(self) -> dict:
@@ -166,8 +192,13 @@ class Library:
 
     def _view(self, model_in_use: bool = False) -> dict:
         settings = self.settings()
-        return {name: settings[name] for name in ("brand", "hide_white", "hide_renders", "only_photos")} | {
+        return {name: settings[name] for name in ("hide_white", "hide_renders", "only_photos")} | {
             "threshold": THRESHOLD, "model_in_use": model_in_use, "mixed": self.mixed}
+
+    def _of_brands(self, sql: str) -> str:
+        """Fill in which brands to look at. These are numbers from the settings, which only take brands that exist."""
+        settings = self.settings()
+        return sql.replace("{brands}", _numbers(settings["brands"] or [ALL_BRANDS])).replace("{hidden}", _numbers(settings["hidden_brands"]))
 
     # ---------- The user's own filters ----------
 
@@ -199,9 +230,9 @@ class Library:
 
     def hidden_by_filter(self, sites: list[str]) -> dict[int, int]:
         """How many undecided wallpapers each of the user's filters hides, with those that were never loaded because of it."""
-        return {row[0]: row[1] for row in self._all(
-            f"{TURNS} SELECT COALESCE(by_title, by_picture), COUNT(*) FROM turns c WHERE built_in IS NULL AND NOT skipped "
-            f"AND COALESCE(by_title, by_picture) IS NOT NULL AND {_one_of(sites)} GROUP BY 1", self._view())}
+        return self._remember("hidden by filter", (self.db.total_changes, sites), lambda: {row[0]: row[1] for row in self._all(
+            f"{self._of_brands(TURNS)} SELECT COALESCE(by_title, by_picture), COUNT(*) FROM turns c WHERE built_in IS NULL "
+            f"AND COALESCE(by_title, by_picture) IS NOT NULL AND {_one_of(sites)} GROUP BY 1", self._view())})
 
     # ---------- Reading the websites' lists ----------
 
@@ -211,6 +242,8 @@ class Library:
     def set_brands(self, brands: list[tuple[int, str]]) -> None:
         with self.lock, self.db:
             self.db.executemany("INSERT OR REPLACE INTO brands VALUES (?, ?)", brands)
+            self.db.execute(NAMED_IN_TITLE)
+            self.decisions += 1
 
     def progress(self, site: str, brand: int) -> dict | None:
         row = self._one("SELECT * FROM progress WHERE site = ? AND brand = ?", (site, brand))
@@ -228,6 +261,7 @@ class Library:
         """
         with self.lock, self.db:
             self._add_cars(site, brand, cars)
+            self.decisions += 1  # cars that were decided about before can be on this list too
             before = self.progress(site, brand)
             dates = [car.date for car in cars]
             if before:
@@ -259,6 +293,7 @@ class Library:
             number = self._one("SELECT id FROM cars WHERE site = ? AND number = ?", (site, car.number))["id"]
             self.db.executemany("INSERT OR IGNORE INTO car_brands VALUES (?, ?)",
                                 [(b, number) for b in {ALL_BRANDS, brand, *car.brands}])
+            self.db.execute(f"{NAMED_IN_TITLE} AND c.id = ?", (number,))
             self.db.executemany(
                 "INSERT OR IGNORE INTO wallpapers(photo, car, position, thumb_url, sizes) VALUES (?, ?, ?, ?, ?)",
                 [(photo, number, n, thumb, json.dumps(sizes)) for n, (photo, thumb, sizes) in enumerate(car.wallpapers)])
@@ -283,7 +318,7 @@ class Library:
 
     def _turn(self, condition: str, sites: list[str], order: str = IN_ORDER, model_in_use: bool = False) -> dict | None:
         return _wallpaper(self._one(
-            f"{TURNS} SELECT w.*, t.site, t.ask_render, t.ask_photo, t.ask_own FROM turns t JOIN wallpapers w ON w.id = t.id "
+            f"{self._of_brands(TURNS)} SELECT w.*, t.site, t.ask_render, t.ask_photo, t.ask_own FROM turns t JOIN wallpapers w ON w.id = t.id "
             f"JOIN cars c ON c.id = w.car WHERE {condition} AND {_one_of(sites)} {order} LIMIT 1", self._view(model_in_use)))
 
     def set_thumbnail(self, wallpaper: int, white: bool) -> None:
@@ -299,11 +334,11 @@ class Library:
         return {row["id"]: row["look"] for row in self._all(
             "SELECT id, look FROM wallpapers WHERE look IS NOT NULL AND same_as IS NULL")}
 
-    def set_look(self, wallpaper: int, look: str, same_as: int | None = None) -> None:
+    def set_look(self, wallpaper: int, look: str, same_as: int | None = None, have: int | None = None) -> None:
         with self.lock, self.db:
-            self.db.execute("""UPDATE wallpapers SET look = :look, same_as = CASE WHEN decision = 'new' THEN
+            self.db.execute("""UPDATE wallpapers SET look = :look, have = :have, same_as = CASE WHEN decision = 'new' THEN
                                    (SELECT COALESCE(first.same_as, first.id) FROM wallpapers first WHERE first.id = :same_as)
-                               END WHERE id = :wallpaper""", {"look": look, "same_as": same_as, "wallpaper": wallpaper})
+                               END WHERE id = :wallpaper""", {"look": look, "same_as": same_as, "have": have, "wallpaper": wallpaper})
 
     def no_thumbnail(self, wallpaper: int, for_now: bool = False) -> None:
         self._update(wallpaper, thumb=-2 if for_now else -1)
@@ -330,6 +365,41 @@ class Library:
             self.db.execute(f"UPDATE wallpapers SET {', '.join(f'{name} = ?' for name in changes)} WHERE id = ?",
                             (*changes.values(), wallpaper))
 
+    # ---------- Wallpapers that the user already has ----------
+
+    def existing(self) -> dict[str, dict]:
+        """What is known about them, by path."""
+        return {row["path"]: dict(row) for row in self._all("SELECT * FROM existing")}
+
+    def add_existing(self, path: str, size: int, modified: int, look: str) -> int:
+        with self.lock, self.db:
+            return self.db.execute("INSERT INTO existing(path, size, modified, look) VALUES (?, ?, ?, ?)", (path, size, modified, look)).lastrowid
+
+    def existing_path(self, number: int) -> str:
+        return self._one("SELECT path FROM existing WHERE id = ?", (number,))["path"]
+
+    def forget_existing(self, numbers: list[int]) -> None:
+        with self.lock, self.db:
+            for sql in ("UPDATE wallpapers SET have = NULL WHERE have = ?", "DELETE FROM existing WHERE id = ?"):
+                self.db.executemany(sql, [(number,) for number in numbers])
+
+    def set_have(self, wallpaper: int, existing: int) -> None:
+        self._update(wallpaper, have=existing)
+
+    def saved_files(self) -> set[str]:
+        return {row["file"] for row in self._all("SELECT file FROM wallpapers WHERE file IS NOT NULL AND NOT was_there")}
+
+    # ---------- What the websites' robots.txt say ----------
+
+    def robots(self, host: str) -> tuple[float, str] | None:
+        """When it was read, and its contents."""
+        row = self._one("SELECT read, rules FROM robots WHERE host = ?", (host,))
+        return row and tuple(row)
+
+    def keep_robots(self, host: str, read: float, rules: str) -> None:
+        with self.lock, self.db:
+            self.db.execute("INSERT OR REPLACE INTO robots VALUES (?, ?, ?)", (host, read, rules))
+
     # ---------- What the page shows ----------
 
     def wallpaper(self, wallpaper: int) -> dict | None:
@@ -337,44 +407,74 @@ class Library:
 
     def cards(self, view: str, limit: int, sites: list[str], model_in_use: bool = False) -> list[dict]:
         if view in ("review", "hidden"):
-            condition = "t.in_turn AND t.scored" if view == "review" else "t.undecided AND t.set_aside AND NOT t.skipped"
-            source, order = f"turns t JOIN wallpapers w ON w.id = t.id JOIN cars c ON c.id = w.car WHERE {condition}", TAKING_TURNS
+            condition = "t.in_turn AND t.scored" if view == "review" else "t.undecided AND t.set_aside"
+            chosen = f"""{self._of_brands(TURNS)}, chosen AS (
+                SELECT t.id, t.opened, t.reason, COALESCE(t.by_title, t.by_picture) AS own, {TURN} AS turn
+                FROM turns t JOIN cars c ON c.id = t.car WHERE {condition} AND {_one_of(sites)} {TAKING_TURNS} LIMIT :limit)"""
+            order = "w.decided IS NOT NULL DESC, chosen.turn, c.site"
         else:
             decisions = "('approved')" if view == "approved" else "('rejected', 'skipped')"
-            source = f"wallpapers w JOIN cars c ON c.id = w.car WHERE w.decision IN {decisions}"
-            order = " ORDER BY w.decided DESC, w.id"
-        extra = ("t.opened, t.reason, COALESCE(t.by_title, t.by_picture) AS own" if view in ("review", "hidden")
-                 else "0 AS opened, NULL AS reason, NULL AS own")
-        rows = self._all(f"""{TURNS} SELECT w.*, c.title, c.link, c.site, {extra},
+            chosen = f"""WITH chosen AS (
+                SELECT w.id, 0 AS opened, NULL AS reason, NULL AS own
+                FROM wallpapers w JOIN cars c ON c.id = w.car WHERE w.decision IN {decisions} AND {_one_of(sites)}
+                ORDER BY w.decided DESC, w.id LIMIT :limit)"""
+            order = "w.decided DESC, w.id"
+        rows = self._all(f"""{chosen} SELECT w.*, c.title, c.link, c.site, chosen.opened, chosen.reason, chosen.own,
                                  (SELECT decision FROM wallpapers first WHERE first.id = w.same_as) AS copy_of,
                                  (SELECT COUNT(*) FROM wallpapers other WHERE other.car = w.car AND other.id != w.id
                                   AND other.decision = 'new' AND other.thumb >= 0) AS others
-                             FROM {source} AND {_one_of(sites)} {order} LIMIT :limit""", self._view(model_in_use) | {"limit": limit})
+                             FROM chosen JOIN wallpapers w ON w.id = chosen.id JOIN cars c ON c.id = w.car ORDER BY {order}""",
+                         self._view(model_in_use) | {"limit": limit})
         return [_wallpaper(row) for row in rows]
 
     def counts(self, model_in_use: bool = False) -> dict[str, dict]:
         """How many wallpapers there are of each kind, for each website."""
-        rows = self._all(f"""{TURNS} SELECT site,
+        return self._remember("counts", (self.db.total_changes, model_in_use), lambda: self._count(model_in_use))
+
+    def _count(self, model_in_use: bool) -> dict[str, dict]:
+        turns = self._all(f"""{self._of_brands(TURNS)} SELECT site,
             COUNT(CASE WHEN in_turn AND scored THEN 1 END) AS review,
             COUNT(CASE WHEN in_turn AND scored AND opened THEN 1 END) AS following,
+            COUNT(CASE WHEN thumb = 1 AND look IS NULL AND decision = 'new' THEN 1 END) AS unlooked,
             COUNT(CASE WHEN in_turn AND NOT scored THEN 1 END) AS unscored,
             COUNT(CASE WHEN to_fetch THEN 1 END) AS unseen,
             COUNT(CASE WHEN aside THEN 1 END) AS hidden,
             COUNT(CASE WHEN aside AND reason = 'copy' THEN 1 END) AS copies,
+            COUNT(CASE WHEN aside AND reason = 'have' THEN 1 END) AS have,
             COUNT(CASE WHEN aside AND reason = 'white' THEN 1 END) AS white,
             COUNT(CASE WHEN aside AND reason = 'no car' THEN 1 END) AS no_car,
             COUNT(CASE WHEN aside AND reason = 'art' THEN 1 END) AS art,
             COUNT(CASE WHEN aside AND reason = 'render' THEN 1 END) AS renders,
             COUNT(CASE WHEN aside AND reason = 'own' THEN 1 END) AS own,
             COUNT(CASE WHEN thumb = 1 AND (scored OR set_aside OR decision != 'new') THEN 1 END) AS checked
-            FROM (SELECT *, undecided AND set_aside AND NOT skipped AS aside FROM turns) GROUP BY site""", self._view(model_in_use))
-        rows += self._all("""SELECT c.site, COUNT(CASE WHEN decision = 'approved' THEN 1 END) AS approved,
-                                    COUNT(CASE WHEN decision IN ('rejected', 'skipped') THEN 1 END) AS rejected
-                             FROM wallpapers w JOIN cars c ON c.id = w.car WHERE decision != 'new' GROUP BY c.site""")
+            FROM (SELECT *, undecided AND set_aside AS aside FROM turns) GROUP BY site""", self._view(model_in_use))
+        settings = self.settings()
+        done = self._remember("done", (self.decisions, settings["brands"], settings["hidden_brands"]), self._count_done)
         counts: dict[str, dict] = {}
-        for row in map(dict, rows):
-            counts.setdefault(row.pop("site"), dict.fromkeys(COUNTED, 0)).update(row)
+        for row in map(dict, turns + done):
+            total = counts.setdefault(row.pop("site"), dict.fromkeys(COUNTED, 0))
+            for name, number in row.items():
+                total[name] += number
         return counts
+
+    def _count_done(self) -> list[sqlite3.Row]:
+        """The part of the counts that only changes when the user decides, which takes longest in a large library."""
+        return self._all("""SELECT c.site, COUNT(CASE WHEN decision = 'approved' THEN 1 END) AS approved,
+                                   COUNT(CASE WHEN decision IN ('rejected', 'skipped') THEN 1 END) AS rejected
+                            FROM wallpapers w JOIN cars c ON c.id = w.car WHERE decision != 'new' GROUP BY c.site""") + self._all(
+            self._of_brands(f"""SELECT c.site, SUM((SELECT COUNT(*) FROM wallpapers w WHERE w.car = c.id AND w.thumb = 1)) AS checked
+                                FROM cars c WHERE c.id NOT IN {OPEN} AND {LISTED} GROUP BY c.site"""))
+
+    def statistics(self, least: int) -> dict:
+        """How many of the user's decisions were approvals, for each website and for each brand with at least `least` decisions."""
+        def rates(source, name):
+            return [dict(row) for row in self._all(f"""SELECT {name} AS name, COUNT(*) AS decided, SUM(w.decision = 'approved') AS approved
+                FROM wallpapers w {source} WHERE w.decision != 'new' GROUP BY {name}
+                ORDER BY 1.0 * SUM(w.decision = 'approved') / COUNT(*) DESC, COUNT(*) DESC, {name}""")]
+        brands = rates("JOIN car_brands b ON b.car = w.car JOIN brands ON brands.id = b.brand", "brands.name")
+        return {"websites": rates("JOIN cars c ON c.id = w.car", "c.site"),
+                "brands": [brand for brand in brands if brand["decided"] >= least],
+                "too_few": sum(brand["decided"] < least for brand in brands)}
 
     def saving(self) -> dict:
         return dict(self._one("""SELECT COUNT(CASE WHEN problem IS NULL THEN 1 END) AS saving,
@@ -385,6 +485,7 @@ class Library:
         """Record decisions. Returns the saved files that are no longer approved, and whether the user had them before."""
         dropped = []
         with self.lock, self.db:
+            self.decisions += 1
             for wallpaper, decision in decisions.items():
                 now = self.wallpaper(wallpaper)
                 if not now or now["decision"] == decision or (now["decision"], decision) == ("approved", "skipped"):
@@ -423,17 +524,24 @@ def _upgrade(db: sqlite3.Connection, path: Path) -> None:
                 db.execute(f"ALTER TABLE wallpapers ADD COLUMN {column}")
             db.executemany("UPDATE wallpapers SET photo = ? WHERE id = ?", [
                 (photo_id(row["thumb_url"]), row["id"]) for row in db.execute("SELECT id, thumb_url FROM wallpapers").fetchall()])
-        # Version 1 only knew wsupercars, and used the site's own numbers for the cars
-        db.execute(f"ALTER TABLE cars ADD COLUMN site TEXT NOT NULL DEFAULT '{WSupercars.name}'")
-        db.execute("ALTER TABLE cars ADD COLUMN number TEXT NOT NULL DEFAULT ''")
-        db.execute("UPDATE cars SET number = id")
-        for column in ("is_car REAL", "art REAL"):
-            db.execute(f"ALTER TABLE wallpapers ADD COLUMN {column}")
-        db.execute("ALTER TABLE progress RENAME TO old_progress")
-        db.execute(next(table for table in SCHEMA.split(";") if "EXISTS progress(" in table))
-        db.execute(f"""INSERT INTO progress SELECT '{WSupercars.name}', brand, newest, oldest, finished, checked, 0, 0
-                       FROM old_progress""")
-        db.execute("DROP TABLE old_progress")
+        if version < 2:  # it only knew wsupercars, and used the site's own numbers for the cars
+            db.execute(f"ALTER TABLE cars ADD COLUMN site TEXT NOT NULL DEFAULT '{WSupercars.name}'")
+            db.execute("ALTER TABLE cars ADD COLUMN number TEXT NOT NULL DEFAULT ''")
+            db.execute("UPDATE cars SET number = id")
+            for column in ("is_car REAL", "art REAL"):
+                db.execute(f"ALTER TABLE wallpapers ADD COLUMN {column}")
+            db.execute("ALTER TABLE progress RENAME TO old_progress")
+            db.execute(next(table for table in SCHEMA.split(";") if "EXISTS progress(" in table))
+            db.execute(f"""INSERT INTO progress SELECT '{WSupercars.name}', brand, newest, oldest, finished, checked, 0, 0
+                           FROM old_progress""")
+            db.execute("DROP TABLE old_progress")
+        # Before version 3 there was one brand at a time, and only wsupercars said which brand a car is
+        db.execute("ALTER TABLE wallpapers ADD COLUMN have INTEGER")
+        brand = db.execute("SELECT value FROM settings WHERE name = 'brand' AND value != '0'").fetchone()
+        if brand:
+            db.execute("INSERT OR REPLACE INTO settings VALUES ('brands', ?)", (f"[{brand[0]}]",))
+        db.execute("DELETE FROM settings WHERE name = 'brand'")
+        db.execute(NAMED_IN_TITLE)
         db.execute(f"PRAGMA user_version = {VERSION}")
 
 
@@ -442,6 +550,15 @@ def has_words(title: str, words: str) -> bool:
     """Whether the title has one of these words, which commas separate. Only whole words count: GT is not in Lightning."""
     title = title.casefold()
     return any(re.search(rf"(?<!\w){re.escape(word.strip())}(?!\w)", title) for word in words.casefold().split(",") if word.strip())
+
+
+# Other websites do not say which brand a car is, but most of their titles do
+NAMED_IN_TITLE = f"""INSERT OR IGNORE INTO car_brands SELECT brands.id, c.id FROM cars c JOIN brands
+                     WHERE c.site != '{WSupercars.name}' AND has_words(c.title, brands.name)"""
+
+
+def _numbers(values: list[int]) -> str:
+    return ", ".join(str(int(value)) for value in values)
 
 
 def _one_of(sites: list[str]) -> str:

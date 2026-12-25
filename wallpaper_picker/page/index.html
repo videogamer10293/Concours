@@ -16,6 +16,7 @@
       <button type="button" data-view="hidden">Probably not <span class="count"></span></button>
       <button type="button" data-view="approved">Approved <span class="count"></span></button>
       <button type="button" data-view="rejected">Rejected <span class="count"></span></button>
+      <button type="button" data-view="statistics">Statistics</button>
     </nav>
     <div class="corner">
       <button type="button" id="open-model" data-view="model">AI model <span class="count"></span></button>
@@ -25,7 +26,7 @@
 
   <section class="tools" id="websites" role="group" aria-label="Websites to show in this list"></section>
   <section class="tools for-review" aria-label="What to show">
-    <label>Brand <select id="brand"><option value="0">All brands, newest first</option></select></label>
+    <button type="button" id="open-brands">All brands</button>
     <label><input type="checkbox" id="hide-white"> Hide very white backgrounds</label>
     <label><input type="checkbox" id="hide-renders"> Hide obvious renders <span class="quiet">(optional, uses a model on this PC)</span></label>
     <label id="only-photos-choice"><input type="checkbox" id="only-photos"> Hide art and pictures without a car <span class="quiet" id="only-photos-help"></span></label>
@@ -78,6 +79,13 @@
         from GitHub (MIT license)</li>
     </ul>
     <p class="quiet">The app checks that both are exactly the files it was tried with. They are kept in <span id="setup-folder"></span></p>
+  </section>
+
+  <section id="statistics-page" class="for-statistics" aria-labelledby="statistics-title">
+    <h2 id="statistics-title">What you approve</h2>
+    <p id="statistics-total"></p>
+    <div id="rates"></div>
+    <p class="quiet">A skipped car counts as one wallpaper that you did not approve.</p>
   </section>
 
   <main id="grid" aria-label="Wallpapers"></main>
@@ -150,6 +158,22 @@
     </div>
   </dialog>
 
+  <dialog id="brands" aria-labelledby="brands-title">
+    <form id="brands-form">
+      <h2 id="brands-title">Brands</h2>
+      <p class="quiet">Choose the brands to show, or hide the ones you never want to see. If you choose none, all are shown.
+        The list is the one of wsupercars, where a Ferrari tuned by Novitec is under Novitec.</p>
+      <input id="brand-search" type="text" placeholder="Find a brand" autocomplete="off" spellcheck="false" aria-label="Find a brand">
+      <ul id="brand-list"></ul>
+      <p class="quiet">Photos from Wallhaven do not say which brand they show, so a hidden brand can still turn up there.</p>
+      <div class="buttons">
+        <button type="button" id="brands-clear">Clear all</button>
+        <button type="button" id="brands-cancel">Cancel</button>
+        <button type="submit" class="main">Done</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="filters" aria-labelledby="filters-title">
     <h2 id="filters-title">Your filters</h2>
     <ul id="filter-list"></ul>
@@ -182,6 +206,10 @@
       <p class="quiet">Point your desktop slideshow at this folder. Wallpapers that are already saved stay where they are.</p>
       <p id="own-folder" class="quiet"><button type="button" id="use-own-folder">Use a folder inside the app’s folder</button>
         It moves along with the app, and is deleted with it.</p>
+      <label for="existing-input">Another folder with wallpapers you already have <span class="quiet">(optional)</span></label>
+      <input id="existing-input" type="text" spellcheck="false" autocomplete="off">
+      <p class="quiet">The app looks through both folders and what is inside them, so you are not asked about those photos again.
+        It never changes these files. <span id="existing-found"></span></p>
       <label class="check"><input id="highest" type="checkbox"> Always download the highest resolution available</label>
       <p class="quiet">The files are larger and may be cropped more on your screen. Wallpapers that are already saved do not change.</p>
       <fieldset id="screen-choice">

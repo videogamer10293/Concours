@@ -226,9 +226,39 @@ class ReadingTheLists(PickerTest):
         self.make(*[car(n, date, brand=PORSCHE if n % 2 else FERRARI, wallpapers=1) for n, date in enumerate(dates(40), 1)])
         self.work()
         self.assertEqual([c["title"] for c in self.review(3)], ["Car 1 – GT", "Car 2 – GT", "Car 3 – GT"])
-        self.picker.change_settings({"brand": FERRARI})
+        self.picker.change_settings({"brands": [FERRARI]})
         self.work()
         self.assertEqual([c["title"] for c in self.review(3)], ["Car 2 – GT", "Car 4 – GT", "Car 6 – GT"])
+        self.assertEqual(len(self.review(100)), 20)
+
+    def test_several_brands_can_be_viewed_together(self):
+        self.make(*[car(n, date, brand=(PORSCHE, FERRARI, 141)[n % 3], wallpapers=1) for n, date in enumerate(dates(60), 1)])
+        self.picker.library.set_brands([(141, "Fiat")])
+        self.work()
+        self.picker.change_settings({"brands": [FERRARI, PORSCHE]})
+        self.work()
+        numbers = [int(card["title"].split()[1]) for card in self.review(100)]
+        self.assertEqual((len(numbers), numbers), (BATCH, sorted(numbers)), "newest first")
+        self.assertEqual({number % 3 for number in numbers}, {0, 1})
+        self.assertEqual(self.session.repeated("/thumbnails/"), [])
+        for _ in range(3):
+            self.picker.decide({card["id"]: "rejected" for card in self.review(100)})
+            self.work()
+        self.assertEqual((self.review(), self.picker.state()["filtering"]), ([], "finished"))
+        self.assertEqual(self.picker.state()["counts"]["rejected"], 40)
+
+    def test_a_hidden_brand_is_not_shown_and_not_loaded(self):
+        self.make(*[car(n, date, brand=PORSCHE if n % 2 else FERRARI, wallpapers=1) for n, date in enumerate(dates(20), 1)])
+        self.picker.library.set_brands([(PORSCHE, "Porsche"), (FERRARI, "Ferrari")])
+        self.picker.change_settings({"hidden_brands": [PORSCHE]})
+        self.work()
+        self.assertEqual({int(card["title"].split()[1]) % 2 for card in self.review(100)}, {0})
+        self.assertEqual((len(self.review(100)), self.session.count("/thumbnails/")), (10, 10))
+        self.picker.change_settings({"brands": [PORSCHE]})
+        self.work()
+        self.assertEqual(self.review(), [], "hiding a brand goes before choosing it")
+        self.picker.change_settings({"brands": [], "hidden_brands": []})
+        self.work()
         self.assertEqual(len(self.review(100)), 20)
 
     def test_new_cars_on_the_site_turn_up_at_the_top(self):
@@ -242,6 +272,19 @@ class ReadingTheLists(PickerTest):
         self.work()
         self.assertEqual(self.review(1)[0]["title"], "Car 112 – GT")
         self.assertEqual(len(self.review(100)), 18)
+
+
+class Statistics(PickerTest):
+    def test_shows_what_share_was_approved_but_not_of_brands_with_few_decisions(self):
+        self.make(*[car(n, date, brand=PORSCHE if n <= 12 else FERRARI, wallpapers=1) for n, date in enumerate(dates(21), 1)])
+        self.work()
+        cards = self.review(100)
+        self.picker.decide({card["id"]: "approved" if n < 3 else "skipped" if n < 5 else "rejected" for n, card in enumerate(cards)})
+        self.assertEqual(self.picker.statistics(), {
+            "websites": [{"name": "wsupercars", "decided": 21, "approved": 3}],
+            "brands": [{"name": "Porsche & friends", "decided": 12, "approved": 3}], "too_few": 1, "least": 10})
+        self.picker.decide({cards[0]["id"]: "new"})
+        self.assertEqual(self.picker.statistics()["websites"][0], {"name": "wsupercars", "decided": 20, "approved": 2})
 
 
 class SavingWallpapers(PickerTest):

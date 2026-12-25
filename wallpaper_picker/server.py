@@ -76,6 +76,8 @@ class Handler(BaseHTTPRequestHandler):
             self._picture(self._full(int(picture[1]))[1])
         elif url.path == "/api/state":
             self._json(self._state())
+        elif url.path == "/api/statistics":
+            self._json(picker.statistics())
         elif url.path == "/api/cards":
             query = parse_qs(url.query)
             view, limit = query.get("view", [""])[0], query.get("limit", [""])[0]
