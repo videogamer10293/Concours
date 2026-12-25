@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import functools
 import json
+import re
 import sqlite3
 import threading
 import time
@@ -61,6 +63,17 @@ CREATE TABLE IF NOT EXISTS wallpapers(
 CREATE UNIQUE INDEX IF NOT EXISTS wallpapers_by_photo ON wallpapers(photo);
 CREATE INDEX IF NOT EXISTS wallpapers_by_car ON wallpapers(car);
 CREATE INDEX IF NOT EXISTS wallpapers_by_decision ON wallpapers(decision, decided);
+-- The user's own filters. A changed one gets a new number, because the model's answers belong to the old words.
+CREATE TABLE IF NOT EXISTS filters(
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,         -- title: words in the title, picture: what the picture shows, which only the model can tell
+    text TEXT NOT NULL,
+    keep INTEGER NOT NULL,      -- 1: show only what matches, 0: hide what matches
+    used INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS answers(  -- the model's, to the filters of the kind picture
+    wallpaper INTEGER NOT NULL, filter INTEGER NOT NULL, chance REAL NOT NULL, PRIMARY KEY(wallpaper, filter)
+) WITHOUT ROWID;
 """
 
 # How the review page works through the cars of the chosen brand, newest first. Of each car it shows one photo, the
@@ -74,16 +87,27 @@ TURNS = """
                     WHEN :hide_white AND w.white THEN 'white'
                     WHEN :only_photos AND instr(:mixed, c.site) AND w.is_car < :threshold THEN 'no car'
                     WHEN :only_photos AND instr(:mixed, c.site) AND w.art >= :threshold THEN 'art'
-                    WHEN :hide_renders AND w.render >= :threshold THEN 'render' END AS reason,
+                    WHEN :hide_renders AND w.render >= :threshold THEN 'render' END AS built_in,
+               -- the first of the user's own filters that sets it aside
+               CASE WHEN w.decision = 'new' THEN (
+                   SELECT MIN(f.id) FROM filters f WHERE f.used AND f.kind = 'title' AND has_words(c.title, f.text) != f.keep) END AS by_title,
+               CASE WHEN w.decision = 'new' THEN (
+                   SELECT MIN(f.id) FROM filters f JOIN answers a ON a.filter = f.id AND a.wallpaper = w.id
+                   WHERE f.used AND f.kind = 'picture' AND (a.chance >= :threshold) != f.keep) END AS by_picture,
                -- while the model is in use, photos wait for its answers
                :model_in_use AND :hide_renders AND w.render IS NULL AS ask_render,
-               :model_in_use AND :only_photos AND instr(:mixed, c.site) AND w.art IS NULL AS ask_photo
+               :model_in_use AND :only_photos AND instr(:mixed, c.site) AND w.art IS NULL AS ask_photo,
+               :model_in_use AND EXISTS (SELECT 1 FROM filters f WHERE f.used AND f.kind = 'picture' AND NOT EXISTS (
+                   SELECT 1 FROM answers a WHERE a.wallpaper = w.id AND a.filter = f.id)) AS ask_own
         FROM wallpapers w
         JOIN cars c ON c.id = w.car
         JOIN car_brands b ON b.car = w.car AND b.brand = :brand
         JOIN progress p ON p.site = c.site AND p.brand = :brand AND c.date >= p.oldest  -- as far as the list has been read
     ), here AS (
-        SELECT *, reason IS NOT NULL AS set_aside, NOT ask_render AND NOT ask_photo AS scored FROM filtered
+        SELECT *, COALESCE(built_in, CASE WHEN COALESCE(by_title, by_picture) IS NOT NULL THEN 'own' END) AS reason,
+               COALESCE(built_in, by_title, by_picture) IS NOT NULL AS set_aside,
+               NOT ask_render AND NOT ask_photo AND NOT ask_own AS scored
+        FROM filtered
     ), whole AS (
         SELECT car, MAX(decision = 'skipped') AS skipped, MAX(decision IN ('approved', 'rejected')) AS opened,
                MIN(CASE WHEN decision IN ('approved', 'rejected') THEN decided END) AS opened_at,
@@ -92,7 +116,7 @@ TURNS = """
     ), turns AS (
         SELECT here.*, skipped, opened, opened_at,
                undecided AND NOT set_aside AND NOT skipped AND (opened OR position = first) AS in_turn,
-               thumb = 0 AND decision = 'new' AND NOT skipped AND (opened OR first IS NULL) AS to_fetch
+               thumb = 0 AND decision = 'new' AND by_title IS NULL AND NOT skipped AND (opened OR first IS NULL) AS to_fetch
         FROM here JOIN whole USING (car)
     )
 """
@@ -101,7 +125,7 @@ IN_ORDER = " ORDER BY t.decided IS NOT NULL DESC, t.opened DESC, t.opened_at, t.
 # With several websites, the page takes turns between them. By date alone, one would only follow when another is finished.
 TAKING_TURNS = f""" ORDER BY t.decided IS NOT NULL DESC, ROW_NUMBER() OVER (
     PARTITION BY t.site, t.decided IS NOT NULL {IN_ORDER}), t.site"""
-FOUND = ("copies", "white", "no_car", "art", "renders", "checked")
+FOUND = ("copies", "white", "no_car", "art", "renders", "own", "checked")
 COUNTED = ("review", "following", "unscored", "unseen", "hidden", "approved", "rejected", *FOUND)
 
 
@@ -112,6 +136,7 @@ class Library:
         self.lock = threading.RLock()
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
+        self.db.create_function("has_words", 2, has_words, deterministic=True)
         _upgrade(self.db, Path(path))
         self.db.executescript("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;" + SCHEMA + f"PRAGMA user_version = {VERSION};")
         with self.db:  # thumbnails that kept failing get another chance each time the app starts
@@ -143,6 +168,40 @@ class Library:
         settings = self.settings()
         return {name: settings[name] for name in ("brand", "hide_white", "hide_renders", "only_photos")} | {
             "threshold": THRESHOLD, "model_in_use": model_in_use, "mixed": self.mixed}
+
+    # ---------- The user's own filters ----------
+
+    def filters(self) -> list[dict]:
+        return [dict(row) for row in self._all("SELECT * FROM filters ORDER BY id")]
+
+    def add_filter(self, kind: str, text: str, keep: bool) -> None:
+        with self.lock, self.db:
+            self.db.execute("INSERT INTO filters(kind, text, keep) VALUES (?, ?, ?)", (kind, text, keep))
+
+    def use_filter(self, number: int, used: bool) -> None:
+        with self.lock, self.db:
+            self.db.execute("UPDATE filters SET used = ? WHERE id = ?", (used, number))
+
+    def remove_filter(self, number: int) -> None:
+        with self.lock, self.db:
+            self.db.execute("DELETE FROM answers WHERE filter = ?", (number,))
+            self.db.execute("DELETE FROM filters WHERE id = ?", (number,))
+
+    def unanswered(self, wallpaper: int) -> list[dict]:
+        """The filters in use for which the model has not looked at this wallpaper yet."""
+        return [dict(row) for row in self._all(
+            "SELECT * FROM filters f WHERE used AND kind = 'picture' AND NOT EXISTS "
+            "(SELECT 1 FROM answers a WHERE a.wallpaper = ? AND a.filter = f.id) ORDER BY id", (wallpaper,))]
+
+    def set_answer(self, wallpaper: int, number: int, chance: float) -> None:
+        with self.lock, self.db:  # not if the filter was removed while the model was looking
+            self.db.execute("INSERT OR REPLACE INTO answers SELECT ?, id, ? FROM filters WHERE id = ?", (wallpaper, chance, number))
+
+    def hidden_by_filter(self, sites: list[str]) -> dict[int, int]:
+        """How many undecided wallpapers each of the user's filters hides, with those that were never loaded because of it."""
+        return {row[0]: row[1] for row in self._all(
+            f"{TURNS} SELECT COALESCE(by_title, by_picture), COUNT(*) FROM turns c WHERE built_in IS NULL AND NOT skipped "
+            f"AND COALESCE(by_title, by_picture) IS NOT NULL AND {_one_of(sites)} GROUP BY 1", self._view())}
 
     # ---------- Reading the websites' lists ----------
 
@@ -224,7 +283,7 @@ class Library:
 
     def _turn(self, condition: str, sites: list[str], order: str = IN_ORDER, model_in_use: bool = False) -> dict | None:
         return _wallpaper(self._one(
-            f"{TURNS} SELECT w.*, t.site, t.ask_render, t.ask_photo FROM turns t JOIN wallpapers w ON w.id = t.id "
+            f"{TURNS} SELECT w.*, t.site, t.ask_render, t.ask_photo, t.ask_own FROM turns t JOIN wallpapers w ON w.id = t.id "
             f"JOIN cars c ON c.id = w.car WHERE {condition} AND {_one_of(sites)} {order} LIMIT 1", self._view(model_in_use)))
 
     def set_thumbnail(self, wallpaper: int, white: bool) -> None:
@@ -284,7 +343,8 @@ class Library:
             decisions = "('approved')" if view == "approved" else "('rejected', 'skipped')"
             source = f"wallpapers w JOIN cars c ON c.id = w.car WHERE w.decision IN {decisions}"
             order = " ORDER BY w.decided DESC, w.id"
-        extra = "t.opened, t.reason" if view in ("review", "hidden") else "0 AS opened, NULL AS reason"
+        extra = ("t.opened, t.reason, COALESCE(t.by_title, t.by_picture) AS own" if view in ("review", "hidden")
+                 else "0 AS opened, NULL AS reason, NULL AS own")
         rows = self._all(f"""{TURNS} SELECT w.*, c.title, c.link, c.site, {extra},
                                  (SELECT decision FROM wallpapers first WHERE first.id = w.same_as) AS copy_of,
                                  (SELECT COUNT(*) FROM wallpapers other WHERE other.car = w.car AND other.id != w.id
@@ -305,6 +365,7 @@ class Library:
             COUNT(CASE WHEN aside AND reason = 'no car' THEN 1 END) AS no_car,
             COUNT(CASE WHEN aside AND reason = 'art' THEN 1 END) AS art,
             COUNT(CASE WHEN aside AND reason = 'render' THEN 1 END) AS renders,
+            COUNT(CASE WHEN aside AND reason = 'own' THEN 1 END) AS own,
             COUNT(CASE WHEN thumb = 1 AND (scored OR set_aside OR decision != 'new') THEN 1 END) AS checked
             FROM (SELECT *, undecided AND set_aside AND NOT skipped AS aside FROM turns) GROUP BY site""", self._view(model_in_use))
         rows += self._all("""SELECT c.site, COUNT(CASE WHEN decision = 'approved' THEN 1 END) AS approved,
@@ -374,6 +435,13 @@ def _upgrade(db: sqlite3.Connection, path: Path) -> None:
                        FROM old_progress""")
         db.execute("DROP TABLE old_progress")
         db.execute(f"PRAGMA user_version = {VERSION}")
+
+
+@functools.lru_cache(maxsize=50_000)
+def has_words(title: str, words: str) -> bool:
+    """Whether the title has one of these words, which commas separate. Only whole words count: GT is not in Lightning."""
+    title = title.casefold()
+    return any(re.search(rf"(?<!\w){re.escape(word.strip())}(?!\w)", title) for word in words.casefold().split(",") if word.strip())
 
 
 def _one_of(sites: list[str]) -> str:

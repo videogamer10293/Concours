@@ -20,6 +20,8 @@ class FakeModel:
 
     def __init__(self, installed=True, renders=()):
         self.installed, self.renders = installed, renders
+        self.folder = Path("no model")
+        self.server = "llama-server" if installed else None
         self.state, self.detail, self.scored = "off", "", 0
         self.broken = False
 

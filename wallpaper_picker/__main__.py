@@ -94,7 +94,8 @@ def run(port: int, data: Path, own_window: bool, open_browser: bool) -> None:
     if not server:
         return
     server.picker = Picker(data, [WSupercars(), Wallhaven(), AlphaCoders(), SupercarsNet()], Model(HOME / "model", data / "model.log"),
-                           default_folder=_pictures() / "Car Wallpapers", home=HOME if PORTABLE else None)
+                           default_folder=_pictures() / "Car Wallpapers", home=HOME if PORTABLE else None,
+                           runtime=Path(sys._MEIPASS) / "runtime" if PACKAGED else None)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         server.picker.start()

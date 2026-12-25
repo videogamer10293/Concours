@@ -2,7 +2,7 @@
 
 Shows you car wallpapers from several websites a page at a time. You approve the ones you like, and each approved wallpaper is downloaded into one folder that your desktop's own slideshow can shuffle.
 
-Very white backgrounds are set aside for you. Obvious 3D renders, art and pictures without a car can be too, if you add an AI model that runs on your own computer. That part is optional.
+Very white backgrounds are set aside for you. You can add filters of your own. Obvious 3D renders, art and pictures without a car can be set aside too, if you let the app add an AI model that runs on your own computer. That part is optional.
 
 ## Start it
 
@@ -14,7 +14,7 @@ The app keeps your choices, settings and thumbnails in a folder named `data` bes
 - **Update it:** close the app, open the new zip file, and drag its `Car wallpaper picker` folder to where yours is. Choose to replace the files. Do not delete the old folder first, because your choices are in it.
 - **Remove it:** delete the folder. Your approved wallpapers stay, unless you chose to keep them inside it.
 
-**Windows, with an installer:** the file ending in `-setup.exe` installs the app for you alone, without administrator rights, and adds it to the Start menu. To update, open the newer setup file. To remove the app, use Settings > Apps in Windows. The installed app keeps your choices apart from the program, in `%LOCALAPPDATA%\Car wallpaper picker`, and they stay when you remove it. To take them to the portable version, copy the `data` folder from there.
+**Windows, with an installer:** the file ending in `-setup.exe` installs the app for you alone, without administrator rights, and adds it to the Start menu. To update, open the newer setup file. To remove the app, use Settings > Apps in Windows. The installed app keeps your choices apart from the program, in `%LOCALAPPDATA%\Car wallpaper picker`, and they stay when you remove it. The model is removed. To take them to the portable version, copy the `data` folder from there.
 
 **From this folder:** you need [Python](https://www.python.org/downloads/) 3.9 or newer.
 
@@ -47,7 +47,7 @@ The boxes at the top of the page say which websites you see. Each tab remembers 
 
 - **Wallhaven and Alpha Coders** are asked only for wallpapers that are at least as large as your screen, so check the resolution in **Settings**. Their pictures come one by one and not by car.
 - **Supercars.net** often has 1920 or 2560 pixels wide pictures and no larger ones. Those under 1400 are left out, and so are galleries for its paying members. Its motorsport galleries can also show drivers, crowds and details.
-- **Alpha Coders** only answers apps with a key. Make a free account there, [get a personal key](https://api.alphacoders.com/), and enter it in **Settings**. It stays in the `data` folder and is sent to Alpha Coders only. This website was added from its documentation and has not been tried with a real key yet.
+- **Alpha Coders** only answers apps with a key. Make a free account there, [get a personal key](https://api.alphacoders.com/), and enter it in **Settings**. It stays in the `data` folder and is sent to Alpha Coders only.
 
 ## Choose wallpapers
 
@@ -129,19 +129,31 @@ Some manufacturer pictures are so polished that nobody can tell from a thumbnail
 
 It is on from the start if you have the model. Without a model you see everything these two websites have under cars, apart from what their own tags give away as art, so you may prefer to untick them.
 
+### Your own filters
+
+Choose **Your filters** under **Review** to add your own. Each one hides what matches, or shows only what matches:
+
+- **Titles with** certain words, such as `SUV, concept`. Commas separate several words, and only whole words count. This needs no model. Wallpapers that it hides are not even downloaded, so only those that were already loaded appear under **Probably not**. Pictures from Wallhaven only have a number as their title.
+- **Pictures that show** what you describe, such as `people` or `the inside of a car`. This needs the model. Describe something that is plain to see: in a trial, `the inside of a car` and `the car from behind` found mostly the right pictures, but `a race car` also caught ordinary sports cars.
+
+You can turn a filter off without removing it. The model's answers are kept, so turning it on again is instant.
+
 ### Set up the model (optional)
 
-You need about 7 GB of free disk space and a graphics card with about 7 GB of free memory.
+Open **AI model**, next to **Settings**, and choose **Download and set up**. The app downloads 6.2 GB, checks the files, tries the model, and turns on the filters for renders and art. You can pause the download, or close the app and continue another time. **Remove the model** on the same page deletes it all again.
 
-1. Get [llama.cpp](https://github.com/ggml-org/llama.cpp), the program that runs the model. On Windows use `winget install llama.cpp`, on macOS or Linux `brew install llama.cpp`. Or unpack one of its releases into the `model` folder from step 2.
-2. Download these two files from [Qwen3-VL-8B-Instruct-GGUF](https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF) into a folder named `model`, next to this file (next to `Car wallpaper picker.exe` in the portable version, and `%LOCALAPPDATA%\Car wallpaper picker\model` if you used the installer):
-   - `Qwen3VL-8B-Instruct-Q4_K_M.gguf` (5.0 GB)
-   - `mmproj-Qwen3VL-8B-Instruct-F16.gguf` (1.2 GB)
-3. Tick **Hide obvious renders** or **Hide art and pictures without a car** on the page.
+It needs a graphics card from NVIDIA, AMD or Intel with about 7 GB of free memory, so usually an 8 GB card or better. The app looks at the card after a small download of 31 MB, and warns you before the large one if it seems too weak.
 
-The model takes 15 to 30 seconds to start and then answers about 5 to 10 questions a second. It leaves the graphics card's memory after 5 minutes without work, and stops when you untick the boxes or close the app. If you already run a `llama-server` with a vision model on port 8089, the app uses that one instead.
+| What | From | License |
+| --- | --- | --- |
+| [Qwen3-VL-8B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF), the model | Hugging Face | Apache 2.0 |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp), the program that runs it | GitHub | MIT |
 
-To remove the model, delete the `model` folder.
+The app only uses the exact files it was tried with, and compares their SHA-256 checksums. On macOS and Linux, install llama.cpp yourself first (`brew install llama.cpp`), and the app downloads the model.
+
+The model takes up to 30 seconds to start and then answers about 5 to 15 questions a second. It leaves the graphics card's memory after 5 minutes without work, and stops when no filter needs it or you close the app. If you already run a `llama-server` with a vision model on port 8089, the app uses that one instead.
+
+**With an NVIDIA card** the CUDA version of llama.cpp is about twice as fast: 13 instead of 6 pictures a second in a comparison on an RTX 5070 Ti, with the same verdict for 118 of 120 pictures. To use it, unpack the CUDA version from [its releases](https://github.com/ggml-org/llama.cpp/releases), with the matching `cudart` file, into a folder named `llama.cpp` in the `model` folder. The `model` folder is next to `Car wallpaper picker.exe`, or in `%LOCALAPPDATA%\Car wallpaper picker` if you used the installer.
 
 ## How it treats the websites
 
@@ -169,14 +181,14 @@ The `data` folder (beside the app, or `%LOCALAPPDATA%\Car wallpaper picker\data`
 
 The tests need Python 3.11 or newer. They use stand-ins for the websites and never contact the real ones.
 
-`tests/check_portable.ps1` and `tests/check_installer.ps1` check the finished packages on Windows: they open, move, update and remove the app. See the top of each file.
+`tests/check_portable.ps1` and `tests/check_installer.ps1` check the finished packages on Windows: they open, move, update and remove the app. See the top of each file. `tests/check_model.ps1` checks the setup of the model, and is only for GitHub's machines.
 
 ## Make a release
 
 Every version with a main new feature gets a package.
 
 1. Raise `__version__` in `wallpaper_picker/__init__.py`, run the tests and commit.
-2. Push, and run `gh workflow run package.yml`. On fresh Windows machines at GitHub, it runs the tests, makes the zip file and the installer, and then checks both. Two of the machines are Windows Server and one is Windows 11 on ARM. It takes some minutes of the account's GitHub Actions allowance.
+2. Push, and run `gh workflow run package.yml`, with `-f model=true` if the setup of the model changed. On fresh Windows machines at GitHub, it runs the tests, makes the zip file and the installer, and then checks both. Two of the machines are Windows Server and one is Windows 11 on ARM. It takes some minutes of the account's GitHub Actions allowance.
 3. When it has passed, get the two files with `gh run download <run> -n packages`, tag the commit `v<version>`, push the tag and add both files to a GitHub release.
 
 To make them on your own computer instead, run `python -m pip install -r requirements.txt pyinstaller` once, in an environment of its own, and then `python package.py`. The files appear in `dist`.

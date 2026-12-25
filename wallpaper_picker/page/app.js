@@ -42,6 +42,7 @@ async function update() {
   try {
     app = await ask("/api/state");
     if (!app.settings.screen) await setScreen();
+    if (view === "model") return paint();
     let wanted = inPages() ? app.batch : listed;
     if ($("preview").open) wanted = Math.max(wanted, current + 1 + LOOK_AHEAD); // the full-screen view does not stop at the end of a page
     if (cards.length < wanted || cards.some(isSaving) || $("preview").open) {
@@ -87,6 +88,13 @@ const thisScreen = () => [screen.width, screen.height].map((side) => Math.round(
 
 async function setScreen() {
   app = await ask("/api/settings", { screen: thisScreen() });
+}
+
+/** `path`: filters or model. */
+async function change(path, what) {
+  app = await ask(`/api/${path}`, what);
+  if (view === "model") paint();
+  else emptyPage();
 }
 
 async function changeSettings(changes) {
@@ -316,15 +324,14 @@ function quiet(text) {
 
 let paintedWebsites = "";
 function paint() {
+  paintViews();
+  if (view === "model") {
+    showTrouble("");
+    return paintSetup();
+  }
   const now = JSON.stringify([view, app.websites, app.without]);
   if (now !== paintedWebsites) paintWebsites(); // not every second, or a click could miss its box
   paintedWebsites = now;
-  for (const button of $("views").children) {
-    button.setAttribute("aria-current", button.dataset.view === view ? "page" : "false");
-    const count = button.querySelector(".count");
-    if (count) count.textContent = app.counts[button.dataset.view] || "";
-  }
-
   const { settings, counts, model } = app;
   if ($("brand").length !== app.brands.length + 1) {
     $("brand").length = 1;
@@ -337,9 +344,12 @@ function paint() {
   $("only-photos-choice").hidden = !mixed.length;
   $("only-photos-help").textContent = `(${mixed.join(" and ")}, uses the same model)`;
   $("only-photos").checked = settings.only_photos;
+  const inUse = app.filters.filter(({ used }) => used).length;
+  $("open-filters").textContent = inUse ? `Your filters (${inUse})` : "Your filters";
+  if ($("filters").open) paintFilters();
   $("model").textContent = {
     off: "",
-    missing: "No model is set up yet. The README explains how.",
+    missing: "No model is set up yet. See AI model above.",
     starting: "Starting the model…",
     on: "",
     error: `${model.detail} Wallpapers are shown without this check.`,
@@ -368,11 +378,23 @@ function paint() {
   if ($("preview").open) paintRoll();
 }
 
+function paintViews() {
+  for (const button of [...$("views").children, $("open-model")]) {
+    button.setAttribute("aria-current", button.dataset.view === view ? "page" : "false");
+    const count = button.querySelector(".count");
+    if (count) count.textContent = app.counts[button.dataset.view] || "";
+  }
+  const { state, step, there, size } = app.setup;
+  if (state === "working" && step !== "removing" && there < size) {
+    $("open-model").querySelector(".count").textContent = `${Math.floor(100 * there / size)}%`;
+  }
+}
+
 /** How far the filters are, and why they are not doing anything when they rest. */
 function paintFiltering() {
   const { counts, filtering, ahead, settings } = app;
   const { review } = counts;
-  const { checked, white, renders, copies, art, no_car: noCar } = app.found[view] || app.found.review;
+  const { checked, white, renders, copies, art, own, no_car: noCar } = app.found[view] || app.found.review;
   $("filtering").classList.toggle("working", filtering === "working");
   $("ready").max = ahead;
   $("ready").value = filtering === "finished" ? ahead : Math.min(review, ahead);
@@ -388,6 +410,7 @@ function paintFiltering() {
   if (settings.hide_renders) found.push(`${renders} that ${renders === 1 ? "looks like a render" : "look like renders"}`);
   if (noCar) found.push(`${noCar} without a real car`);
   if (art) found.push(`${art} that ${art === 1 ? "looks" : "look"} like art`);
+  if (own) found.push(`${own} by your own filters`);
   if (copies) found.push(`${copies} ${copies === 1 ? "duplicate" : "duplicates"}`);
   $("filter-found").textContent = found.length ? `${checked} checked so far. Set aside: ${found.join(", ")}.` : `${checked} loaded so far.`;
 }
@@ -529,6 +552,143 @@ function skipOrForward() {
 
 $("preview").addEventListener("close", () => cards[current]?.node.focus());
 
+// ---------- The AI model ----------
+
+const gigabytes = (bytes) => `${(bytes / 1e9).toFixed(1)} GB`;
+
+function timeLeft(seconds) {
+  if (seconds === null) return "";
+  if (seconds < 90) return "about a minute left";
+  const minutes = Math.round(seconds / 60);
+  return minutes < 90 ? `about ${minutes} minutes left` : `about ${Math.round(minutes / 60)} hours left`;
+}
+
+function paintSetup() {
+  const { state, step, size, there, free, problem, weak, tried, folder } = app.setup;
+  const missing = size - there;
+  const status = {
+    none: "The model is not set up.",
+    partly: missing ? `${gigabytes(there)} of ${gigabytes(size)} are here already.` : "Everything is downloaded.",
+    ready: "The model is set up.",
+    working: {
+      downloading: `Downloading: ${gigabytes(there)} of ${gigabytes(size)}`,
+      checking: "Checking what was downloaded earlier…",
+      unpacking: "Unpacking…",
+      testing: "Testing the model. This can take half a minute…",
+      removing: "Removing the model…",
+    }[step] || "Starting…",
+  }[state];
+  if ($("setup-status").textContent !== status) $("setup-status").textContent = status;
+  $("setup-progress").hidden = !(state === "partly" || (state === "working" && missing > 0 && step !== "removing"));
+  $("setup-progress").value = there / size;
+
+  let detail = "";
+  if (state === "working" && step === "downloading") {
+    detail = [timeLeft(app.setup.seconds_left), "You can keep using the app. If you close it, the download waits until you continue it here."]
+      .filter(Boolean).join(". ");
+  } else if (state === "ready") {
+    detail = "It starts by itself when a filter needs it. Choose the filters under Review.";
+    if (tried) {
+      detail = `It works${tried.card ? ` on the ${tried.card}` : ""}, and took ${tried.seconds} seconds for a question. ${tried.seconds > 2
+        ? "That is slow: you may have to wait for wallpapers while the filters are on." : detail}`;
+    }
+  }
+  $("setup-detail").textContent = capital(detail || " ").trim();
+  $("setup-problem").textContent = weak ? `${weak} You can set it up anyway, but each wallpaper may take many seconds.`
+    : problem || (app.setup.needs_program && state !== "ready"
+      ? "First install llama.cpp, the program that runs the model. With Homebrew, that is: brew install llama.cpp" : "");
+
+  $("setup-start").hidden = state === "ready" || state === "working";
+  $("setup-start").textContent = weak ? `Set it up anyway (${gigabytes(missing)})`
+    : state === "partly" ? "Continue" : `Download and set up (${gigabytes(missing)})`;
+  $("setup-pause").hidden = state !== "working" || step === "removing" || step === "unpacking";
+  $("setup-test").hidden = state !== "ready";
+  $("setup-remove").hidden = !(state === "partly" || (state === "ready" && app.setup.removable));
+  $("setup-remove").textContent = state === "partly" ? "Delete what was downloaded" : "Remove the model";
+  $("setup-space").textContent = missing ? `${gigabytes(missing + 150e6)} of free disk space. You have ${gigabytes(free)}.`
+    : `${gigabytes(size)} of disk space, which it is using now.`;
+  $("setup-program").hidden = app.setup.needs_program;
+  $("setup-folder").textContent = folder;
+}
+
+$("open-model").addEventListener("click", () => show("model"));
+$("setup-start").addEventListener("click", () => act(() => change("model", { action: app.setup.weak ? "anyway" : "start" })));
+$("setup-pause").addEventListener("click", () => act(() => change("model", { action: "pause" })));
+$("setup-test").addEventListener("click", () => act(() => change("model", { action: "test" })));
+$("setup-remove").addEventListener("click", () => {
+  if (confirm("Delete the model's files? You can download them again later. Your wallpapers and choices stay.")) {
+    act(() => change("model", { action: "remove" }));
+  }
+});
+
+// ---------- The user's own filters ----------
+
+$("open-filters").addEventListener("click", () => {
+  $("filter-error").textContent = "";
+  paintedFilters = "";
+  paintFilters();
+  paintFilterHelp();
+  $("filters").showModal();
+  $("filter-words").focus();
+});
+$("filters-close").addEventListener("click", () => $("filters").close());
+
+const describe = ({ kind, keep, text }) => `${keep ? "Show only" : "Hide"} ${kind === "title" ? "titles with" : "pictures that show"} ${text}`;
+
+let paintedFilters = "";
+function paintFilters() {
+  const now = JSON.stringify([app.filters, app.setup.state]);
+  if (now === paintedFilters) return; // not every second, or a click could miss
+  paintedFilters = now;
+  $("no-filters").hidden = app.filters.length > 0;
+  $("filter-list").replaceChildren(...app.filters.map((filter) => {
+    const row = document.createElement("li");
+    const label = document.createElement("label");
+    label.className = "check";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = filter.used;
+    box.addEventListener("change", () => changeFilters({ id: filter.id, used: box.checked }));
+    label.append(box, ` ${describe(filter)}`);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.textContent = "Remove";
+    remove.setAttribute("aria-label", `Remove: ${describe(filter)}`);
+    remove.addEventListener("click", () => changeFilters({ remove: filter.id }));
+    const waits = filter.kind === "picture" && app.setup.state !== "ready";
+    row.append(label, quiet(!filter.used ? "" : waits ? "needs the AI model" : `${filter.hidden} hidden`), remove);
+    return row;
+  }));
+}
+
+function paintFilterHelp() {
+  const picture = $("filter-kind").value === "picture";
+  $("filter-words").placeholder = picture ? "people" : "SUV, concept";
+  $("filter-help").textContent = picture
+    ? `${app.setup.state === "ready" ? "" : "This needs the AI model, which is not set up yet. "}Describe something that is plain to see, such as `
+      + "“people”, “the inside of a car” or “the car from behind”. Vague words such as “a race car” catch too much. Hidden wallpapers are under Probably not."
+    : "Separate several words with commas. Wallpapers that this hides are not even downloaded. Those from Wallhaven only have a number as their title.";
+}
+$("filter-kind").addEventListener("change", paintFilterHelp);
+
+async function changeFilters(what) {
+  $("filter-error").textContent = "";
+  try {
+    await change("filters", what);
+    paintFilters();
+    return true;
+  } catch (error) {
+    $("filter-error").textContent = error.message;
+    return false;
+  }
+}
+
+$("filter-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const add = { kind: $("filter-kind").value, keep: $("filter-keep").value === "keep", text: $("filter-words").value };
+  if (await changeFilters({ add })) $("filter-words").value = "";
+});
+
 // ---------- Settings ----------
 
 $("open-settings").addEventListener("click", () => openSettings());
@@ -610,6 +770,11 @@ $("brand").addEventListener("change", (event) => {
 for (const [id, name] of [["hide-white", "hide_white"], ["hide-renders", "hide_renders"], ["only-photos", "only_photos"]]) {
   $(id).addEventListener("change", (event) => {
     event.target.blur(); // so that Space opens the full-screen view again
+    if (event.target.checked && name !== "hide_white" && app.setup.state !== "ready") {
+      event.target.checked = false;
+      show("model");
+      return say("This filter needs the AI model. You can set it up here.");
+    }
     act(() => changeSettings({ [name]: event.target.checked }));
   });
 }
@@ -652,13 +817,14 @@ const previewKeys = {
 };
 
 document.addEventListener("keydown", (event) => {
-  if (event.ctrlKey || event.metaKey || event.altKey || $("settings").open) return;
+  if (event.ctrlKey || event.metaKey || event.altKey || $("settings").open || $("filters").open) return;
   if (event.target.closest("select, input:not([type=checkbox])")) return;
   let key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
   if (key === "s" && event.shiftKey) key = "shift s";
   if ((key === " " || key === "Enter") && event.target.closest("button, a, input")) return;
   const action = ($("preview").open ? previewKeys : keys)[key];
   if (!action || (key === "F11" && !app?.window)) return; // a browser has its own full screen
+  if (view === "model" && key !== "F11") return;
   event.preventDefault();
   const moves = $("preview").open ? (canSkip() ? ["ArrowLeft"] : ["ArrowLeft", "ArrowRight"]) : ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
   if (event.repeat && !moves.includes(key)) return; // holding a key down must not decide about several wallpapers

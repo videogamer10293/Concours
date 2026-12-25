@@ -97,6 +97,12 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as error:
                 raise BadRequest(str(error)) from error
             self._json(self._state())
+        elif self.path in ("/api/filters", "/api/model"):
+            try:
+                picker.change_filters(body) if self.path == "/api/filters" else picker.change_model(body.get("action"))
+            except ValueError as error:
+                raise BadRequest(str(error)) from error
+            self._json(self._state())
         elif self.path == "/api/carry-on":
             picker.carry_on()
             self._json({})

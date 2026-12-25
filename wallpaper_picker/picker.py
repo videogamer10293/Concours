@@ -16,7 +16,8 @@ from PIL import Image
 from . import __version__, looks
 from .filters import is_very_white
 from .library import ALL_BRANDS, COUNTED, FOUND, Library
-from .model import ART, CAR, RENDER, THRESHOLD, Model, ModelError
+from .model import ART, CAR, OWN, RENDER, THRESHOLD, Model, ModelError
+from .model_setup import ModelSetup
 from .site import DAY, NotFound, Site, SiteError
 from .sizes import best_first, sharpness
 from .wsupercars import WSupercars
@@ -31,6 +32,7 @@ BRANDS_AFTER = 30 * DAY
 TRIES = 3
 VIEWS = ("review", "hidden", "approved", "rejected")
 DECISIONS = ("new", "approved", "rejected", "skipped")
+MOST_FILTERS = 20              # of the user's own
 COPIES = {"approved": "Same photo as one you approved", "rejected": "Same photo as one you rejected",
           "skipped": "Same photo as one you rejected",
           "new": "Same photo as another one"}
@@ -38,7 +40,8 @@ REASONS = {"white": "White background", "no car": "No real car", "art": "Looks l
 
 
 class Picker:
-    def __init__(self, data: Path, sites: list[Site], model: Model, default_folder: Path, home: Path | None = None):
+    def __init__(self, data: Path, sites: list[Site], model: Model, default_folder: Path, home: Path | None = None,
+                 runtime: Path | None = None):
         """`home` is the app's folder, if it may be moved. Folders and files inside it are remembered from there."""
         self.home = home
         self.thumbs = data / "thumbs"
@@ -47,6 +50,7 @@ class Picker:
         self.library = Library(data / "library.db", mixed=" ".join(site.name for site in sites if site.mixed))
         self.looks = {wallpaper: looks.from_text(look) for wallpaper, look in self.library.looks().items()}
         self.model = model
+        self.setup = ModelSetup(model, runtime, when_tested=self._tested)
         self.default_folder = default_folder
         self.loaded = 0            # requests made for the review page since the user last did something
         self.decided: deque[float] = deque(maxlen=AHEAD)  # when the last decisions were made
@@ -67,6 +71,7 @@ class Picker:
     def stop(self) -> None:
         self.stopping = True
         self.wake.set()
+        self.setup.close()
         if self.thread.is_alive():
             self.thread.join(5)
         self.model.stop()
@@ -104,7 +109,8 @@ class Picker:
 
     def _model_wanted(self) -> bool:
         settings = self.library.settings()
-        return settings["hide_renders"] or bool(settings["only_photos"] and any(site.mixed for site in self._chosen("review")))
+        return (settings["hide_renders"] or bool(settings["only_photos"] and any(site.mixed for site in self._chosen("review")))
+                or any(one["used"] and one["kind"] == "picture" for one in self.library.filters()))
 
     def _chosen(self, view: str) -> list[Site]:
         """The websites that the user wants to see in this list, without those that are not set up yet."""
@@ -137,12 +143,19 @@ class Picker:
             "loading": "ready" if counts["review"] >= BATCH else filtering,
             "trouble": " ".join([site.trouble for site in self._chosen("review") if site.rest_left()]) or self.problem,
             "model": {"state": self.model.state, "detail": self.model.detail},
+            "setup": self.setup.state(),
+            "filters": self._filters(),
             "batch": BATCH,
             "ahead": self.ahead,
             "unattended": UNATTENDED,
             "version": __version__,
             "own_folder": self.home and str(self.home / "Wallpapers"),  # offered in Settings
         }
+
+    def _filters(self) -> list[dict]:
+        filters = self.library.filters()
+        hidden = self.library.hidden_by_filter(self._names("review")) if any(one["used"] for one in filters) else {}
+        return [one | {"keep": bool(one["keep"]), "used": bool(one["used"]), "hidden": hidden.get(one["id"], 0)} for one in filters]
 
     def _total(self, by_site: dict, view: str, *names: str) -> int:
         return sum(by_site.get(site, {}).get(name, 0) for site in self._names(view) for name in names)
@@ -167,12 +180,14 @@ class Picker:
 
     def cards(self, view: str, limit: int) -> list[dict]:
         screen, settings = self.screen, self.library.settings()
+        own = {one["id"]: _own_reason(one) for one in self.library.filters()}
         cards = []
         for w in self.library.cards(view, limit, self._names(view), self.model_in_use):
             size, site = _saved_size(w) or best_first(w["sizes"], screen, settings["highest"])[0], self.sites[w["site"]]
             cards.append({
                 "id": w["id"], "title": w["title"], "link": w["link"], "decision": w["decision"],
-                "reason": COPIES[w["copy_of"]] if w["reason"] == "copy" else REASONS.get(w["reason"]),
+                "reason": (COPIES[w["copy_of"]] if w["reason"] == "copy" else own.get(w["own"]) if w["reason"] == "own"
+                           else REASONS.get(w["reason"])),
                 "car": w["car"], "opened": bool(w["opened"]), "others": w["others"], "site": site.title, "group": site.group,
                 "size": size, "small": sharpness(size, screen) < 1, "saved": bool(w["file"]), "problem": w["problem"],
             })
@@ -239,6 +254,57 @@ class Picker:
             self._use_model()
         self.carry_on()
 
+    def change_filters(self, change: dict) -> None:
+        """One change to the user's own filters. Raises ValueError with a message for the user."""
+        numbers = [one["id"] for one in self.library.filters()]
+        if set(change) == {"add"} and isinstance(change["add"], dict):
+            kind, text, keep = (change["add"].get(name) for name in ("kind", "text", "keep"))
+            if kind not in ("title", "picture") or not isinstance(keep, bool) or not isinstance(text, str):
+                raise ValueError("Unknown filter.")
+            text = " ".join(text.split()).strip(" ,.?!")
+            if not 2 <= len(text) <= 100:
+                raise ValueError("Enter a few words, up to 100 characters.")
+            if kind == "picture" and not self.model.installed:
+                raise ValueError("Only the AI model can tell what a picture shows. Set it up first, under AI model.")
+            if len(numbers) >= MOST_FILTERS:
+                raise ValueError(f"There can be up to {MOST_FILTERS} filters. Remove one first.")
+            self.library.add_filter(kind, text, keep)
+        elif set(change) == {"id", "used"} and change["id"] in numbers and isinstance(change["used"], bool):
+            self.library.use_filter(change["id"], change["used"])
+        elif set(change) == {"remove"} and change["remove"] in numbers:
+            self.library.remove_filter(change["remove"])
+        else:
+            raise ValueError("Unknown filter.")
+        self._use_model()
+        self.carry_on()
+
+    def change_model(self, action: str) -> None:
+        """Set up the model, or remove it."""
+        if action in ("start", "anyway"):
+            self.setup.start(anyway=action == "anyway")
+        elif action == "pause":
+            self.setup.pause()
+        elif action == "test":
+            self.setup.test()
+        elif action == "remove":
+            if self.setup.busy:
+                raise ValueError("Pause the setup first.")
+            self.library.change_settings({"hide_renders": False, "only_photos": None})
+            self.setup.remove()
+        else:
+            raise ValueError("Unknown action.")
+        self.carry_on()
+
+    def _tested(self, first: bool) -> None:
+        """The model works. If the user has just set it up, use it for what it is there for."""
+        if first:
+            self.library.change_settings({"hide_renders": True, "only_photos": True})
+        if self._model_wanted():
+            self.model.start()  # it usually still runs after the test
+        else:
+            self.model.stop()
+        self.carry_on()
+
     def _set_up_sites(self) -> None:
         settings = self.library.settings()
         for site in self.sites.values():
@@ -256,11 +322,13 @@ class Picker:
 
     def _use_model(self) -> None:
         if self._model_wanted():
+            if self.setup.busy and not self.model.installed:
+                return
             self.model.start()
             if self.model.state == "missing":
                 self.library.change_settings({"hide_renders": False, "only_photos": None})
-        elif self.model.state != "missing":  # that message stays, because it explains why the box cannot be ticked
-            self.model.stop()
+        elif self.model.state != "missing" and not self.setup.busy:  # that message stays, because it explains why the box
+            self.model.stop()                                        # cannot be ticked. And the setup may be testing the model
 
     # ---------- The background loop ----------
 
@@ -348,7 +416,14 @@ class Picker:
             answers["art"] = self.model.ask(ART, picture)
         if wallpaper["ask_render"] and answers.get("is_car", 1) >= THRESHOLD > answers.get("art", 0):
             answers["render"] = self.model.ask(RENDER, picture)
-        self.library.set_answers(wallpaper["id"], **answers)
+        fine = answers.get("is_car", 1) >= THRESHOLD > max(answers.get("art", 0), answers.get("render", 0))
+        for own in self.library.unanswered(wallpaper["id"]) if fine else ():
+            chance = self.model.ask(OWN.format(own["text"]), picture)
+            self.library.set_answer(wallpaper["id"], own["id"], chance)
+            if (chance >= THRESHOLD) != own["keep"]:
+                break
+        if answers:
+            self.library.set_answers(wallpaper["id"], **answers)
         return True
 
     def _refresh_lists(self, site: Site, brand: int) -> bool:
@@ -447,6 +522,13 @@ class Picker:
 
     def _thumbnail_file(self, wallpaper: int) -> Path:
         return self.thumbs / f"{int(wallpaper)}.jpg"
+
+
+def _own_reason(own: dict) -> str:
+    """Why one of the user's own filters set a wallpaper aside."""
+    if own["kind"] == "title":
+        return f"Title without {own['text']}" if own["keep"] else f"Title with {own['text']}"
+    return f"Does not show {own['text']}" if own["keep"] else f"Shows {own['text']}"
 
 
 def _open(data: bytes) -> Image.Image | None:

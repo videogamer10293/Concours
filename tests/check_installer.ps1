@@ -38,10 +38,22 @@ Check "the app was closed for it, without force" ($app.HasExited -and $app.ExitC
 $again = Open $options
 Check "opens again with the same settings" ($again.settings.screen -and "$($again.settings.screen)" -eq "$($state.settings.screen)")
 
+$model = "$env:LOCALAPPDATA\$name\model"  # where the app would have put the model. These files only have its names
+$pretend = -not (Test-Path $model)
+if ($pretend) {
+    New-Item -ItemType Directory -Force "$model\program" | Out-Null
+    foreach ($file in "Qwen3VL-8B-Instruct-Q4_K_M.gguf", "mmproj-Qwen3VL-8B-Instruct-F16.gguf.part", "program\llama-server.exe", "their-own.gguf") {
+        Set-Content "$model\$file" "x"
+    }
+}
 Check "is removed while the app is open" ((Run "$target\unins000.exe" "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART") -eq 0)
 for ($i = 0; $i -lt 30 -and (Test-Path $target); $i++) { Start-Sleep 1 }
 Check "the app was closed for it, without force" ($app.HasExited -and $app.ExitCode -eq 0)
 Check "nothing is left of the program" (-not (Test-Path $target) -and -not (Test-Path $entry) -and -not (Test-Path $shortcut))
+if ($pretend) {
+    Check "nor of the model, except what the app did not download" ("$(Get-ChildItem $model -Recurse -Name)" -eq "their-own.gguf")
+    Remove-Item -Recurse $model
+}
 Check "the user's library is still there" (Test-Path "$data\library.db")
 
 if (-not $Folder) {  # pictures of what a person sees, to look at afterwards. Enter goes on, and Alt+Y says yes

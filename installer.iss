@@ -32,7 +32,7 @@ OutputDir=dist
 OutputBaseFilename=car-wallpaper-picker-{#Version}-setup
 
 [Messages]
-UninstalledAll=%1 was removed.%n%nThe wallpapers you approved are still in their folder. Your choices were kept too, in case you install the app again. To delete them, delete this folder:%n%n%LOCALAPPDATA%\{#Name}
+UninstalledAll=%1 was removed.%n%nThe wallpapers you approved are still in their folder. Your choices were kept too, in case you install the app again. The AI model was deleted, if you had set it up here. To delete them, delete this folder:%n%n%LOCALAPPDATA%\{#Name}
 
 [Tasks]
 Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
@@ -45,6 +45,15 @@ Type: filesandordirs; Name: "{app}\licences"
 [Files]
 Source: "dist\{#Name}\*"; Excludes: "Read me first.txt"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 Source: "build\installed.txt"; DestDir: "{app}\_internal"; Flags: ignoreversion
+
+; The model is 6 GB and can be downloaded again, unlike the user's choices, so it does not stay behind
+[UninstallDelete]
+Type: files; Name: "{localappdata}\{#Name}\model\Qwen3VL-8B-Instruct-Q4_K_M.gguf"
+Type: files; Name: "{localappdata}\{#Name}\model\mmproj-Qwen3VL-8B-Instruct-F16.gguf"
+Type: files; Name: "{localappdata}\{#Name}\model\*.part"
+Type: filesandordirs; Name: "{localappdata}\{#Name}\model\program"
+Type: filesandordirs; Name: "{localappdata}\{#Name}\model\program.part"
+Type: dirifempty; Name: "{localappdata}\{#Name}\model"
 
 [Icons]
 Name: "{autoprograms}\{#Name}"; Filename: "{app}\{#Program}"

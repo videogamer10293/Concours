@@ -15,12 +15,14 @@ from pathlib import Path
 import requests
 
 from wallpaper_picker import __version__
+from wallpaper_picker.model_setup import RUNTIME
 
 ROOT = Path(__file__).resolve().parent
 TOOLS = ROOT / "tools"
 INNO = "https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe"
 INNO_SHA256 = "9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732"
 WEBVIEW2 = "https://go.microsoft.com/fwlink/p/?LinkId=2124703"  # always Microsoft's newest, so it has no fixed checksum
+OLDEST_RUNTIME = 14, 40  # programs made with a newer compiler crash with older files
 NAME = "Car wallpaper picker"
 START = "import wallpaper_picker.__main__ as app; app.main()\n"
 READ_ME = f"""{NAME} {__version__}
@@ -35,7 +37,8 @@ The wallpapers you approve are saved in Pictures, unless you choose another fold
 To update: close the app, and drag the folder "{NAME}" from the new zip file to where this one is.
 Choose to replace the files. Do not delete the old folder first, because your choices are in it.
 
-The optional model for hiding renders and art goes in a folder named "model" in this folder.
+The app can set up an optional AI model for more filters: see "AI model" in the app. It goes in a folder named
+"model" in this folder.
 """
 INSTALLED = "The installer adds this file. It tells the app to keep your choices in %LOCALAPPDATA% and not in this folder.\n"
 
@@ -55,6 +58,7 @@ def main() -> None:
     (app / "Read me first.txt").write_text(READ_ME, encoding="utf-8")
     _add_licences(app / "licences")
     shutil.copy(_webview2(), app / "_internal")
+    _add_runtime(app / "_internal/runtime")
     (build / "installed.txt").write_text(INSTALLED, encoding="utf-8")
     subprocess.run([_inno(), "/Q", f"/DVersion={__version__}", str(ROOT / "installer.iss")], check=True)
     print(dist / f"car-wallpaper-picker-{__version__}-setup.exe")
@@ -67,14 +71,31 @@ def _webview2() -> Path:
     TOOLS.mkdir(exist_ok=True)
     if not webview2.exists():
         _download(WEBVIEW2, webview2)
-        check = "$s = Get-AuthenticodeSignature -LiteralPath $env:FILE; $s.Status; $s.SignerCertificate.Subject"
-        settings = {name: value for name, value in os.environ.items() if name.upper() != "PSMODULEPATH"}  # may be PowerShell 7's
-        signature = subprocess.run(["powershell", "-NoProfile", "-Command", check], capture_output=True, text=True,
-                                   env=settings | {"FILE": str(webview2)}).stdout
+        signature = _ask_windows(webview2, "$s = Get-AuthenticodeSignature -LiteralPath $env:FILE; $s.Status; $s.SignerCertificate.Subject")
         if not signature.startswith("Valid") or "O=Microsoft Corporation" not in signature:
             webview2.unlink()
             sys.exit(f"The WebView2 setup file is not signed by Microsoft: {signature}")
     return webview2
+
+
+def _add_runtime(folder: Path) -> None:
+    """Microsoft's files that llama.cpp needs and a new Windows lacks. The app puts them next to it when it sets up the model."""
+    folder.mkdir()
+    for name in RUNTIME:
+        file = Path(os.environ["SystemRoot"]) / "System32" / name
+        about = _ask_windows(file, "$s = Get-AuthenticodeSignature -LiteralPath $env:FILE; $v = (Get-Item -LiteralPath $env:FILE).VersionInfo; "
+                                   "$s.Status; $s.SignerCertificate.Subject; \"$($v.FileMajorPart).$($v.FileMinorPart)\"").split("\n")
+        version = tuple(map(int, about[-1].split(".")))
+        if about[0] != "Valid" or "O=Microsoft Corporation" not in about[1] or version < OLDEST_RUNTIME:
+            sys.exit(f"{file} is too old or not signed by Microsoft: {about}. Install the newest Visual C++ Redistributable (x64).")
+        shutil.copy(file, folder)
+        print(f"{name} {about[-1]}")
+
+
+def _ask_windows(file: Path, question: str) -> str:
+    settings = {name: value for name, value in os.environ.items() if name.upper() != "PSMODULEPATH"}  # may be PowerShell 7's
+    return subprocess.run(["powershell", "-NoProfile", "-Command", question], capture_output=True, text=True,
+                          env=settings | {"FILE": str(file)}).stdout.strip()
 
 
 def _inno() -> Path:

@@ -1,7 +1,14 @@
 # Builds the portable zip file and the installer for a release, and tries both on fresh Windows machines.
 # Start it by hand: gh workflow run package.yml
+# With -f model=true it also has the app set up the AI model, which downloads 6 GB. Do that when the setup changed.
 name: Package
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: Also check the setup of the AI model (6 GB)
+        type: boolean
+        default: false
 permissions:
   contents: read
 
@@ -69,3 +76,26 @@ jobs:
           path: |
             check/*/*.txt
             check/*/*.png
+
+  model:
+    needs: build
+    if: inputs.model
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: tests
+      - uses: actions/download-artifact@v8
+        with:
+          name: packages
+          path: dist
+      - name: Have the app set up the model on a computer that has nothing for it
+        shell: powershell
+        run: ./tests/check_model.ps1 -Zip (Get-Item dist/*-portable.zip).FullName -Output "$env:GITHUB_WORKSPACE\check\model"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: check-model
+          path: check/model/*.txt
+          if-no-files-found: ignore

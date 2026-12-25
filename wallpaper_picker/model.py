@@ -42,6 +42,7 @@ ART = (
     "Real photographs of cars often have studio lighting, retouching, motion blur or strong colours, and still count as "
     "photographs. Answer with one word, yes or no."
 )
+OWN = "Does this picture show {}? Answer with one word, yes or no."  # for the user's own filters
 
 
 class ModelError(Exception):
@@ -64,6 +65,12 @@ class Model:
     @property
     def installed(self) -> bool:
         return self._command() is not None
+
+    @property
+    def server(self) -> str | None:
+        """The program that runs the model: in the model folder, or installed on this computer."""
+        name = "llama-server.exe" if os.name == "nt" else "llama-server"
+        return next((str(path) for path in sorted(self.folder.rglob(name)) if "program.part" not in path.parts), None) or shutil.which("llama-server")
 
     def start(self) -> None:
         with self.lock:
@@ -142,8 +149,7 @@ class Model:
             return False
 
     def _command(self) -> list[str] | None:
-        name = "llama-server.exe" if os.name == "nt" else "llama-server"
-        server = next((str(p) for p in sorted(self.folder.rglob(name))), None) or shutil.which("llama-server")
+        server = self.server
         files = sorted(self.folder.rglob("*.gguf"))
         eyes = next((str(p) for p in files if "mmproj" in p.name.lower()), None)
         brain = next((str(p) for p in files if "mmproj" not in p.name.lower()), None)

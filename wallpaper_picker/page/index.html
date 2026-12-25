@@ -17,7 +17,10 @@
       <button type="button" data-view="approved">Approved <span class="count"></span></button>
       <button type="button" data-view="rejected">Rejected <span class="count"></span></button>
     </nav>
-    <button type="button" id="open-settings">Settings</button>
+    <div class="corner">
+      <button type="button" id="open-model" data-view="model">AI model <span class="count"></span></button>
+      <button type="button" id="open-settings">Settings</button>
+    </div>
   </header>
 
   <section class="tools" id="websites" role="group" aria-label="Websites to show in this list"></section>
@@ -26,6 +29,7 @@
     <label><input type="checkbox" id="hide-white"> Hide very white backgrounds</label>
     <label><input type="checkbox" id="hide-renders"> Hide obvious renders <span class="quiet">(optional, uses a model on this PC)</span></label>
     <label id="only-photos-choice"><input type="checkbox" id="only-photos"> Hide art and pictures without a car <span class="quiet" id="only-photos-help"></span></label>
+    <button type="button" id="open-filters">Your filters</button>
     <span id="model" class="quiet" role="status"></span>
   </section>
   <section class="tools for-review" id="filtering" aria-label="Progress of the filters">
@@ -39,6 +43,42 @@
     <button type="button" id="retry" hidden>Try failed downloads again</button>
   </section>
   <p id="trouble" role="status" hidden></p>
+
+  <section id="model-page" class="for-model" aria-labelledby="model-title">
+    <h2 id="model-title">AI model <span class="quiet">(optional)</span></h2>
+    <p>The app works without this. With it, a model that runs on this computer looks at the thumbnails and sets aside:</p>
+    <ul>
+      <li>obvious 3D renders</li>
+      <li>art, game pictures and pictures without a car</li>
+      <li>whatever you describe in your own filters, such as people</li>
+    </ul>
+    <p>Your pictures and choices are not sent anywhere.</p>
+    <div id="setup">
+      <p id="setup-status" role="status"></p>
+      <progress id="setup-progress" value="0" max="1" aria-label="Setup of the model"></progress>
+      <p id="setup-detail" class="quiet"></p>
+      <p id="setup-problem" role="alert"></p>
+      <div class="setup-buttons">
+        <button type="button" id="setup-start" class="main"></button>
+        <button type="button" id="setup-pause">Pause</button>
+        <button type="button" id="setup-test">Test it again</button>
+        <button type="button" id="setup-remove">Remove the model</button>
+      </div>
+    </div>
+    <h3>What it needs</h3>
+    <ul>
+      <li>A graphics card with about 7 GB of free memory, so usually an 8 GB card or better. The app checks this before the large download.</li>
+      <li id="setup-space"></li>
+    </ul>
+    <h3>What is downloaded</h3>
+    <ul>
+      <li>The model, <a href="https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF" target="_blank" rel="noopener noreferrer">Qwen3-VL-8B</a>
+        by the Qwen team, from Hugging Face (Apache 2.0 license)</li>
+      <li id="setup-program">The program that runs it, <a href="https://github.com/ggml-org/llama.cpp" target="_blank" rel="noopener noreferrer">llama.cpp</a>,
+        from GitHub (MIT license)</li>
+    </ul>
+    <p class="quiet">The app checks that both are exactly the files it was tried with. They are kept in <span id="setup-folder"></span></p>
+  </section>
 
   <main id="grid" aria-label="Wallpapers"></main>
   <div id="end">
@@ -103,6 +143,30 @@
       <button type="button" id="preview-skip"><kbd>→</kbd> <span id="preview-skip-text"></span></button>
       <button type="button" id="preview-close">Close</button>
     </div>
+  </dialog>
+
+  <dialog id="filters" aria-labelledby="filters-title">
+    <h2 id="filters-title">Your filters</h2>
+    <ul id="filter-list"></ul>
+    <p id="no-filters" class="quiet">You have no filters of your own yet.</p>
+    <form id="filter-form">
+      <h3>Add a filter</h3>
+      <div class="filter-choice">
+        <select id="filter-keep" aria-label="What to do">
+          <option value="hide">Hide</option>
+          <option value="keep">Show only</option>
+        </select>
+        <select id="filter-kind" aria-label="What to look at">
+          <option value="title">titles with</option>
+          <option value="picture">pictures that show</option>
+        </select>
+        <input id="filter-words" type="text" required minlength="2" maxlength="100" autocomplete="off" aria-label="Words">
+        <button type="submit" class="main">Add</button>
+      </div>
+      <p id="filter-help" class="quiet"></p>
+      <p id="filter-error" role="alert"></p>
+    </form>
+    <div class="buttons"><button type="button" id="filters-close">Close</button></div>
   </dialog>
 
   <dialog id="settings" aria-labelledby="settings-title">
