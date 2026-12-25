@@ -18,6 +18,7 @@ foreach ($file in $runtime) {
     icacls $path /grant "*S-1-5-32-544:F" | Out-Null
     Rename-Item $path "$file.away"
 }
+$env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"  # GitHub's has more copies of them
 Check "Windows has none of Microsoft's C++ files" (-not ($runtime | Where-Object { Test-Path "$env:SystemRoot\System32\$_" }))
 
 function Ask-Model($action) {
@@ -28,7 +29,12 @@ function Wait-ForSetup($minutes) {
     $last = ""
     do {
         Start-Sleep 2
-        $setup = (State).setup
+        if ($app.HasExited) { throw "The app has stopped with exit code $($app.ExitCode)." }
+        $state = State
+        if (-not $state) { $script:late++; continue }  # without a graphics card, the model keeps the whole processor busy
+        $setup = $state.setup
+        $loaded = Get-Process llama-server -ErrorAction SilentlyContinue | ForEach-Object { $_.Modules } | Where-Object ModuleName -in $runtime
+        if ($loaded) { $script:used = $loaded.FileName | Sort-Object -Unique }
         $now = "$($setup.step) $([math]::Floor(4 * $setup.there / $setup.size) * 25)%"
         if ($now -ne $last) { Write-Host "      $(Get-Date -Format HH:mm:ss) $now" }
         $last = $now
@@ -36,9 +42,11 @@ function Wait-ForSetup($minutes) {
     $setup
 }
 
+$late = 0
 Expand-Archive $Zip $Output
 $model = "$Output\$name\model"
 $app = Start-Process "$Output\$name\$name.exe" "--no-browser --port $Port" -PassThru
+[void]$app.Handle
 for ($i = 0; $i -lt 60 -and -not ($state = State); $i++) { Start-Sleep 1 }
 Check "the app opens without a model" ($state.setup.state -eq "none" -and -not (Test-Path $model))
 
@@ -48,14 +56,16 @@ Check "warns before the large download: $($setup.weak)" ($setup.weak -and $setup
 Check "and has only downloaded the program" (-not (Get-ChildItem $model -Filter *.gguf*))
 $server = "$model\program\llama-server.exe"
 Rename-Item "$model\program\msvcp140.dll" "msvcp140.away"
-$bare = Start-Process $server "--version" -PassThru -Wait -WindowStyle Hidden
+$bare = Run $server "--version"
 Rename-Item "$model\program\msvcp140.away" "msvcp140.dll"
-Check "the program does need the C++ files that the app added: error $('{0:X}' -f $bare.ExitCode) without them" ($bare.ExitCode -ne 0)
+Check "the program does need the C++ files that the app added: error $('{0:X}' -f $bare) without them" ($bare -ne 0)
 
 $start = Get-Date
 Ask-Model "anyway" | Out-Null
 $setup = Wait-ForSetup 20
 Check "sets up the model in $([math]::Round(((Get-Date) - $start).TotalMinutes, 1)) minutes $($setup.problem)" ($setup.state -eq "ready" -and -not $setup.problem)
+"      The app answered late $late times. Its model used: $($used -join ", ")"
+Check "the model uses the C++ files that the app added" ($used -and -not ($used | Where-Object { $_ -notlike "$model\program\*" }))
 Check "which gives right answers, in $($setup.tried.seconds) seconds without a graphics card" $setup.tried
 $settings = (State).settings
 Check "and turns its filters on" ($settings.hide_renders -and $settings.only_photos)
