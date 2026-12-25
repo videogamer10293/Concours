@@ -40,7 +40,7 @@ class TheLocalServer(unittest.TestCase):
         return requests.post(self.server.address + path, json=body, headers=headers, timeout=5)
 
     def test_serves_the_page_and_the_lists(self):
-        self.assertIn("Car wallpaper picker", self.get("/").text)
+        self.assertIn("Concours", self.get("/").text)
         for path in ("/app.js", "/style.css"):
             self.assertEqual(self.get(path).status_code, 200)
         cards = self.get("/api/cards?view=review&limit=24").json()

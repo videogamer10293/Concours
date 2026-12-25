@@ -9,7 +9,8 @@ import sys
 import time
 from pathlib import Path
 
-TITLE = "Car wallpaper picker"
+TITLE = "Concours"
+EARLIER_TITLE = "Car wallpaper picker"  # until version 0.11
 ICON = Path(__file__).parent / "icon.ico"
 WEBVIEW2_SETUP = Path(__file__).parent.parent / "MicrosoftEdgeWebview2Setup.exe"  # only in the packages
 WEBVIEW2 = "https://go.microsoft.com/fwlink/p/?LinkId=2124703"
@@ -163,12 +164,14 @@ def _find(user32):
 def _windows(user32):
     """The app's visible windows. Browsers and the taskbar can have hidden ones with the same title."""
     user32.FindWindowExW.restype = ctypes.c_void_p
-    found, window, kind = [], None, ctypes.create_unicode_buffer(256)
-    while window := user32.FindWindowExW(None, window and ctypes.c_void_p(window), None, TITLE):
-        handle = ctypes.c_void_p(window)
-        user32.GetClassNameW(handle, kind, len(kind))
-        if kind.value.startswith("WindowsForms") and user32.IsWindowVisible(handle):
-            found.append(handle)
+    found, kind = [], ctypes.create_unicode_buffer(256)
+    for title in (TITLE, EARLIER_TITLE):
+        window = None
+        while window := user32.FindWindowExW(None, window and ctypes.c_void_p(window), None, title):
+            handle = ctypes.c_void_p(window)
+            user32.GetClassNameW(handle, kind, len(kind))
+            if kind.value.startswith("WindowsForms") and user32.IsWindowVisible(handle):
+                found.append(handle)
     return iter(found)
 
 

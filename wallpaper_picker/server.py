@@ -14,7 +14,8 @@ from urllib.parse import parse_qs, urlsplit
 from .picker import DECISIONS, VIEWS, Picker
 from .site import SiteError
 
-NAME = "wallpaper-picker"
+NAME = "concours"
+EARLIER_NAME = "wallpaper-picker"  # until version 0.11
 PAGE = Path(__file__).parent / "page"
 FILES = {  # read once at the start, so that the page always belongs to the version that is running
     "/": ((PAGE / "index.html").read_bytes(), "text/html; charset=utf-8"),

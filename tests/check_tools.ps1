@@ -1,7 +1,7 @@
 # What check_installer.ps1 and check_portable.ps1 have in common. They set $program, $Port and $Output.
 
 $ErrorActionPreference = "Stop"
-$name = "Car wallpaper picker"
+$name = "Concours"
 $runtime = "EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
 $script:failed = 0
 

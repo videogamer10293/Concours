@@ -92,6 +92,28 @@ class WhereTheDataIs(unittest.TestCase):
         (self.app / "_internal" / "installed.txt").touch()
         self.assertEqual(self.place(), (self.app.parent / "local" / window.TITLE, False))
 
+    def test_takes_over_the_choices_from_before_the_app_was_renamed(self):
+        earlier, home = self.app.parent / window.EARLIER_TITLE, self.app.parent / window.TITLE
+        for folder in ("data", "model"):
+            (earlier / folder).mkdir(parents=True)
+            (earlier / folder / "file").write_text(folder)
+        with (earlier / "data" / "file").open():  # the old app is still open
+            if os.name == "nt":
+                self.assertIn("Close Car wallpaper picker", start._bring_along(home, patience=0))
+                self.assertTrue((earlier / "model" / "file").exists())
+        self.assertIsNone(start._bring_along(home))
+        self.assertEqual([(home / folder / "file").read_text() for folder in ("data", "model")], ["data", "model"])
+        self.assertFalse(earlier.exists())
+        self.assertIsNone(start._bring_along(home), "the next time there is nothing to do")
+
+    def test_never_replaces_choices_with_older_ones(self):
+        earlier, home = self.app.parent / window.EARLIER_TITLE, self.app.parent / window.TITLE
+        for folder in (earlier / "data", earlier / "model", home / "data"):
+            folder.mkdir(parents=True)
+        self.assertIsNone(start._bring_along(home))
+        self.assertTrue((earlier / "data").exists() and (earlier / "model").exists())
+        self.assertEqual([path.name for path in home.iterdir()], ["data"])
+
     def test_not_in_a_temporary_folder(self):
         self.assertIn("Unpack the whole zip file", start._cannot_stay(self.app / "data"))
         self.assertFalse((self.app / "data").exists())

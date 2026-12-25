@@ -1,12 +1,12 @@
 # Checks the finished installer from start to end: install, open, update and remove while the app is open.
-#   powershell -ExecutionPolicy Bypass -File tests/check_installer.ps1 -Setup dist/car-wallpaper-picker-<version>-setup.exe
+#   powershell -ExecutionPolicy Bypass -File tests/check_installer.ps1 -Setup dist/concours-<version>-setup.exe
 # With -Folder it installs there and adds no Start menu entry. The app gets no internet here, so the website is left alone.
 param([Parameter(Mandatory)] [string]$Setup, [string]$Folder, [string]$Output = "$env:TEMP\check-installer", [int]$Port = 8793)
 
 . "$PSScriptRoot\check_tools.ps1"
 $target = if ($Folder) { $Folder } else { "$env:LOCALAPPDATA\Programs\$name" }
 $program = "$target\$name.exe"
-$shortcut = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\$name.lnk"
+$shortcut = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\$name - car wallpapers.lnk"
 $entry = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{18AEB0A7-AEE6-43AC-9AF5-AADE6B9BD344}_is1"
 $data = "$Output\data"
 if (Test-Path $entry) { throw "The app is already installed here. This check would remove it." }
@@ -64,7 +64,7 @@ if (-not $Folder) {  # pictures of what a person sees, to look at afterwards. En
         Screenshot "setup-$step"
         if ($step -ne "finished") { [void]$keys.AppActivate("Setup - $name"); $keys.SendKeys("{ENTER}") }
     }
-    Get-Process "car-wallpaper-picker-*" | Stop-Process -Force
+    Get-Process "concours-*" | Stop-Process -Force
     $there = Test-Path "$target\unins000.exe"
     if ($there) { Start-Process "$target\unins000.exe" } else { "No pictures of removing it: something covers the screen here." }
     foreach ($step in $(if ($there) { "question", "done" })) {

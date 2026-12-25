@@ -2,7 +2,9 @@
 ; It installs for one user and needs no administrator. Everything the user made stays when the app is removed:
 ; the file installed.txt tells the app to keep that apart, in %LOCALAPPDATA%, instead of in its own folder.
 
-#define Name "Car wallpaper picker"
+#define Name "Concours"
+#define Earlier "Car wallpaper picker"
+#define Shortcut "Concours - car wallpapers"
 #define Program Name + ".exe"
 #define WebView2 "MicrosoftEdgeWebview2Setup.exe"
 
@@ -29,7 +31,7 @@ WizardStyle=modern
 Compression=lzma2/max
 SolidCompression=yes
 OutputDir=dist
-OutputBaseFilename=car-wallpaper-picker-{#Version}-setup
+OutputBaseFilename=concours-{#Version}-setup
 
 [Messages]
 UninstalledAll=%1 was removed.%n%nThe wallpapers you approved are still in their folder. Your choices were kept too, in case you install the app again. The AI model was deleted, if you had set it up here. To delete them, delete this folder:%n%n%LOCALAPPDATA%\{#Name}
@@ -41,6 +43,10 @@ Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 ; files that an earlier version had and this one does not
 Type: filesandordirs; Name: "{app}\_internal"
 Type: filesandordirs; Name: "{app}\licences"
+; until version 0.11 the app had another name. It moves the user's choices itself, see _bring_along in __main__.py
+Type: files; Name: "{app}\{#Earlier}.exe"
+Type: files; Name: "{autoprograms}\{#Earlier}.lnk"
+Type: files; Name: "{autodesktop}\{#Earlier}.lnk"
 
 [Files]
 Source: "dist\{#Name}\*"; Excludes: "Read me first.txt"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
@@ -56,8 +62,8 @@ Type: filesandordirs; Name: "{localappdata}\{#Name}\model\program.part"
 Type: dirifempty; Name: "{localappdata}\{#Name}\model"
 
 [Icons]
-Name: "{autoprograms}\{#Name}"; Filename: "{app}\{#Program}"
-Name: "{autodesktop}\{#Name}"; Filename: "{app}\{#Program}"; Tasks: desktopicon
+Name: "{autoprograms}\{#Shortcut}"; Filename: "{app}\{#Program}"
+Name: "{autodesktop}\{#Shortcut}"; Filename: "{app}\{#Program}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\_internal\{#WebView2}"; Parameters: "/silent /install"; StatusMsg: "Installing Microsoft Edge WebView2, which shows the app's window..."; Check: WebView2IsMissing
@@ -79,12 +85,18 @@ begin
 end;
 
 { The app's files cannot be replaced or removed while it is open. }
-procedure CloseTheApp;
+procedure CloseIt(App: String);
 var
   Code: Integer;
 begin
-  if FileExists(ExpandConstant('{app}\{#Program}')) then
-    Exec(ExpandConstant('{app}\{#Program}'), '--close', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  if FileExists(App) then
+    Exec(App, '--close', '', SW_HIDE, ewWaitUntilTerminated, Code);
+end;
+
+procedure CloseTheApp;
+begin
+  CloseIt(ExpandConstant('{app}\{#Program}'));
+  CloseIt(ExpandConstant('{app}\{#Earlier}.exe'));
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

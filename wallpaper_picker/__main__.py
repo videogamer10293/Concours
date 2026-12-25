@@ -18,7 +18,7 @@ from . import window
 from .alphacoders import AlphaCoders
 from .model import Model
 from .picker import Picker
-from .server import NAME, Server
+from .server import EARLIER_NAME, NAME, Server
 from .supercars_net import SupercarsNet
 from .wallhaven import Wallhaven
 from .wsupercars import WSupercars
@@ -55,7 +55,7 @@ def main() -> None:
         return window.close_running(sys.executable) if PACKAGED else None  # else this would be every Python program
     own_window = not (chosen.browser or chosen.no_browser)
     data = chosen.data.resolve()
-    problem = _cannot_stay(data) if PACKAGED and chosen.data == HOME / "data" else None
+    problem = _bring_along(HOME) or _cannot_stay(data) if PACKAGED and chosen.data == HOME / "data" else None
     if problem:
         return window.tell(problem)
     data.mkdir(parents=True, exist_ok=True)
@@ -68,6 +68,33 @@ def main() -> None:
         if not own_window:
             raise
         window.tell(f"The app stopped because something went wrong.\n\n{traceback.format_exc(limit=-1)}")
+
+
+def _bring_along(home: Path, patience: float = 5) -> str | None:
+    """Until version 0.11 the app had another name, and so did its folder. Take the user's things over from there.
+
+    For the portable app that works if the new folder is beside the old one. Returns why it did not work, if so.
+    """
+    earlier = home.with_name(window.EARLIER_TITLE)
+    if (home / "data").exists() and (earlier / "data").exists():
+        return None  # this one has choices of its own already
+    until = time.monotonic() + patience
+    for name in ("data", "model", "Wallpapers"):  # the choices first: they cannot be moved while the old app is open
+        while (earlier / name).exists() and not (home / name).exists():
+            try:
+                home.mkdir(exist_ok=True)
+                (earlier / name).rename(home / name)
+            except OSError as error:
+                if time.monotonic() > until:
+                    return (f"The app is now called {window.TITLE}. It could not take over the folder \"{name}\" from its earlier version: "
+                            f"{error.strerror}.\n\nClose {window.EARLIER_TITLE} if it is still open, and open {window.TITLE} again. "
+                            f"Nothing is lost. The folder is still in:\n{earlier}")
+                time.sleep(0.3)
+    try:
+        earlier.rmdir()  # only works if nothing is left in it
+    except OSError:
+        pass
+    return None
 
 
 def _cannot_stay(data: Path) -> str | None:
@@ -110,7 +137,7 @@ def run(port: int, data: Path, own_window: bool, open_browser: bool) -> None:
                     return window.tell(str(problem))
                 print(f"{problem}\nUsing your browser instead.")
                 open_browser = True
-        print(f"Car wallpaper picker is running at {server.address}\nPress Ctrl+C to stop it.", flush=True)
+        print(f"{window.TITLE} is running at {server.address}\nPress Ctrl+C to stop it.", flush=True)
         if open_browser:
             webbrowser.open(server.address)
         while True:
@@ -152,7 +179,7 @@ def _server(port: int, own_window: bool, open_browser: bool) -> Server | None:
 
 def _is_this_app(address: str) -> bool:
     try:
-        return requests.get(address + "/style.css", timeout=3).headers.get("Server", "").startswith(NAME)
+        return requests.get(address + "/style.css", timeout=3).headers.get("Server", "").startswith((NAME, EARLIER_NAME))
     except requests.RequestException:
         return False
 

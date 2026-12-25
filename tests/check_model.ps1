@@ -1,7 +1,7 @@
 # Checks that the app can set up the AI model on a computer that has nothing for it: no program, no model, no graphics card
 # and none of Microsoft's C++ files. It downloads 6 GB. Only for a machine that is thrown away afterwards, because it takes
 # files away from Windows and changes its hosts file:
-#   powershell -ExecutionPolicy Bypass -File tests/check_model.ps1 -Zip dist/car-wallpaper-picker-<version>-portable.zip
+#   powershell -ExecutionPolicy Bypass -File tests/check_model.ps1 -Zip dist/concours-<version>-portable.zip
 param([Parameter(Mandatory)] [string]$Zip, [Parameter(Mandatory)] [string]$Output, [int]$Port = 8792)
 
 . "$PSScriptRoot\check_tools.ps1"

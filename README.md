@@ -1,24 +1,27 @@
-# Car wallpaper picker
+# Concours
 
-Shows you car wallpapers from several websites a page at a time. You approve the ones you like, and each approved wallpaper is downloaded into one folder that your desktop's own slideshow can shuffle.
+At a concours, judges look at real cars one by one and choose the best. This app does that with wallpapers.
+
+It shows you car wallpapers from several websites a page at a time. You approve the ones you like, and each approved wallpaper is downloaded into one folder that your desktop's own slideshow can shuffle.
 
 Very white backgrounds are set aside for you. You can add filters of your own. Obvious 3D renders, art and pictures without a car can be set aside too, if you let the app add an AI model that runs on your own computer. That part is optional.
 
 ## Start it
 
-**Windows, without Python or installing anything:** download the file ending in `-portable.zip` from the [latest release](https://github.com/videogamer10293/car-wallpaper-downloader/releases/latest). Unpack the whole zip file, for example into Documents, and open `Car wallpaper picker.exe` there. Windows may warn about an unknown publisher, because the app is not signed. If so, choose More info and then Run anyway.
+**Windows, without Python or installing anything:** download the file ending in `-portable.zip` from the [latest release](https://github.com/videogamer10293/car-wallpaper-downloader/releases/latest). Unpack the whole zip file, for example into Documents, and open `Concours.exe` there. Windows may warn about an unknown publisher, because the app is not signed. If so, choose More info and then Run anyway.
 
 The app keeps your choices, settings and thumbnails in a folder named `data` beside it.
 
 - **Move it:** close the app and move the whole folder, also to another computer. The screen's resolution in Settings comes along, so check it there.
-- **Update it:** close the app, open the new zip file, and drag its `Car wallpaper picker` folder to where yours is. Choose to replace the files. Do not delete the old folder first, because your choices are in it.
+- **Update it:** close the app, open the new zip file, and drag its `Concours` folder to where yours is. Choose to replace the files. Do not delete the old folder first, because your choices are in it.
+- **Update from version 0.11 or earlier:** the app was called Car wallpaper picker then. Close it, and unpack the new zip file so that the `Concours` folder is beside your `Car wallpaper picker` folder. When you open Concours, it takes over your choices, and you can delete the old folder.
 - **Remove it:** delete the folder. Your approved wallpapers stay, unless you chose to keep them inside it.
 
-**Windows, with an installer:** the file ending in `-setup.exe` installs the app for you alone, without administrator rights, and adds it to the Start menu. To update, open the newer setup file. To remove the app, use Settings > Apps in Windows. The installed app keeps your choices apart from the program, in `%LOCALAPPDATA%\Car wallpaper picker`, and they stay when you remove it. The model is removed. To take them to the portable version, copy the `data` folder from there.
+**Windows, with an installer:** the file ending in `-setup.exe` installs the app for you alone, without administrator rights, and adds it to the Start menu as **Concours - car wallpapers**. To update, open the newer setup file. That also works from an earlier version that was called Car wallpaper picker. To remove the app, use Settings > Apps in Windows. The installed app keeps your choices apart from the program, in `%LOCALAPPDATA%\Concours`, and they stay when you remove it. The model is removed. To take them to the portable version, copy the `data` folder from there.
 
 **From this folder:** you need [Python](https://www.python.org/downloads/) 3.9 or newer.
 
-On Windows, double-click `start.bat`. The first start sets everything up in a terminal, which takes about a minute, and then opens the app in its own window. It also adds a **Car wallpaper picker** shortcut to this folder. Use that from then on, and no terminal appears. You can copy the shortcut to your desktop. If you move this folder, run `start.bat` once more to renew it.
+On Windows, double-click `start.bat`. The first start sets everything up in a terminal, which takes about a minute, and then opens the app in its own window. It also adds a **Concours** shortcut to this folder. Use that from then on, and no terminal appears. You can copy the shortcut to your desktop. If you move this folder, run `start.bat` once more to renew it.
 
 Close the window to stop the app, including the model. Approved wallpapers that were not saved yet are saved the next time you open it.
 
@@ -155,7 +158,7 @@ The app only uses the exact files it was tried with, and compares their SHA-256 
 
 The model takes up to 30 seconds to start and then answers about 5 to 15 questions a second. It leaves the graphics card's memory after 5 minutes without work, and stops when no filter needs it or you close the app. If you already run a `llama-server` with a vision model on port 8089, the app uses that one instead.
 
-**With an NVIDIA card** the CUDA version of llama.cpp is about twice as fast: 13 instead of 6 pictures a second in a comparison on an RTX 5070 Ti, with the same verdict for 118 of 120 pictures. To use it, unpack the CUDA version from [its releases](https://github.com/ggml-org/llama.cpp/releases), with the matching `cudart` file, into a folder named `llama.cpp` in the `model` folder. The `model` folder is next to `Car wallpaper picker.exe`, or in `%LOCALAPPDATA%\Car wallpaper picker` if you used the installer.
+**With an NVIDIA card** the CUDA version of llama.cpp is about twice as fast: 13 instead of 6 pictures a second in a comparison on an RTX 5070 Ti, with the same verdict for 118 of 120 pictures. To use it, unpack the CUDA version from [its releases](https://github.com/ggml-org/llama.cpp/releases), with the matching `cudart` file, into a folder named `llama.cpp` in the `model` folder. The `model` folder is next to `Concours.exe`, or in `%LOCALAPPDATA%\Concours` if you used the installer.
 
 ## How it treats the websites
 
@@ -171,7 +174,7 @@ The pictures belong to their makers. Keep the ones you save for your own desktop
 
 ## Your data
 
-The `data` folder (beside the app, or `%LOCALAPPDATA%\Car wallpaper picker\data` if you used the installer) holds your choices, your settings, the thumbnails and `app.log`, where errors are written. Delete it to start over. Approved wallpapers stay in their own folder. When a new version changes how the library is stored, it first keeps a copy named `library-before-upgrade.db`.
+The `data` folder (beside the app, or `%LOCALAPPDATA%\Concours\data` if you used the installer) holds your choices, your settings, the thumbnails and `app.log`, where errors are written. Delete it to start over. Approved wallpapers stay in their own folder. When a new version changes how the library is stored, it first keeps a copy named `library-before-upgrade.db`.
 
 `.\start.bat --help` lists a few options, such as using another port.
 
@@ -183,7 +186,7 @@ The `data` folder (beside the app, or `%LOCALAPPDATA%\Car wallpaper picker\data`
 
 The tests need Python 3.11 or newer. They use stand-ins for the websites and never contact the real ones.
 
-`tests/check_portable.ps1` and `tests/check_installer.ps1` check the finished packages on Windows: they open, move, update and remove the app. See the top of each file. `tests/check_model.ps1` checks the setup of the model, and is only for GitHub's machines.
+`tests/check_portable.ps1` and `tests/check_installer.ps1` check the finished packages on Windows: they open, move, update and remove the app. `tests/check_rename.ps1` checks that an update from before the app was called Concours keeps the choices. See the top of each file. `tests/check_model.ps1` checks the setup of the model, and is only for GitHub's machines.
 
 ## Make a release
 

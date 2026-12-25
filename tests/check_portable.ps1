@@ -1,5 +1,5 @@
 # Checks the finished zip file: unpack, open, move, update, and folders where the app cannot stay.
-#   powershell -ExecutionPolicy Bypass -File tests/check_portable.ps1 -Zip dist/car-wallpaper-picker-<version>-portable.zip
+#   powershell -ExecutionPolicy Bypass -File tests/check_portable.ps1 -Zip dist/concours-<version>-portable.zip
 # The app gets no internet here, so the website is left alone. If WebView2 is missing, the app offers to install it.
 param([Parameter(Mandatory)] [string]$Zip, [string]$Output = "$env:TEMP\check-portable", [int]$Port = 8794)
 

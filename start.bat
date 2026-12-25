@@ -29,7 +29,8 @@ if not "%~1"=="" (
     "%APP%" -m wallpaper_picker %*
     exit /b
 )
-powershell -NoProfile -Command "$here = (Get-Location).ProviderPath; $s = (New-Object -ComObject WScript.Shell).CreateShortcut(\"$here\Car wallpaper picker.lnk\"); $s.TargetPath = \"$here\.venv\Scripts\pythonw.exe\"; $s.Arguments = '-m wallpaper_picker'; $s.WorkingDirectory = $here; $s.IconLocation = \"$here\wallpaper_picker\icon.ico\"; $s.Save()"
+powershell -NoProfile -Command "$here = (Get-Location).ProviderPath; $s = (New-Object -ComObject WScript.Shell).CreateShortcut(\"$here\Concours.lnk\"); $s.TargetPath = \"$here\.venv\Scripts\pythonw.exe\"; $s.Arguments = '-m wallpaper_picker'; $s.WorkingDirectory = $here; $s.IconLocation = \"$here\wallpaper_picker\icon.ico\"; $s.Save()"
+if exist "Car wallpaper picker.lnk" del "Car wallpaper picker.lnk"
 start "" ".venv\Scripts\pythonw.exe" -m wallpaper_picker
 exit /b
 

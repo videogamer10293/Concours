@@ -17,7 +17,7 @@ import requests
 
 from . import __version__
 
-USER_AGENT = f"wallpaper-picker/{__version__}"
+USER_AGENT = f"concours/{__version__}"
 PAUSE = 0.25  # seconds of quiet after every request
 DAY = 24 * 60 * 60
 

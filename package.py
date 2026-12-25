@@ -23,7 +23,7 @@ INNO = "https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup
 INNO_SHA256 = "9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732"
 WEBVIEW2 = "https://go.microsoft.com/fwlink/p/?LinkId=2124703"  # always Microsoft's newest, so it has no fixed checksum
 OLDEST_RUNTIME = 14, 40  # programs made with a newer compiler crash with older files
-NAME = "Car wallpaper picker"
+NAME = "Concours"
 START = "import wallpaper_picker.__main__ as app; app.main()\n"
 READ_ME = f"""{NAME} {__version__}
 
@@ -36,6 +36,8 @@ The wallpapers you approve are saved in Pictures, unless you choose another fold
 
 To update: close the app, and drag the folder "{NAME}" from the new zip file to where this one is.
 Choose to replace the files. Do not delete the old folder first, because your choices are in it.
+If yours is still named "Car wallpaper picker", put the new folder beside it instead. When you open {NAME}, it takes
+over your choices, and you can delete the old folder.
 
 The app can set up an optional AI model for more filters: see "AI model" in the app. It goes in a folder named
 "model" in this folder.
@@ -61,8 +63,8 @@ def main() -> None:
     _add_runtime(app / "_internal/runtime")
     (build / "installed.txt").write_text(INSTALLED, encoding="utf-8")
     subprocess.run([_inno(), "/Q", f"/DVersion={__version__}", str(ROOT / "installer.iss")], check=True)
-    print(dist / f"car-wallpaper-picker-{__version__}-setup.exe")
-    print(shutil.make_archive(str(dist / f"car-wallpaper-picker-{__version__}-portable"), "zip", dist, NAME))
+    print(dist / f"concours-{__version__}-setup.exe")
+    print(shutil.make_archive(str(dist / f"concours-{__version__}-portable"), "zip", dist, NAME))
 
 
 def _webview2() -> Path:
