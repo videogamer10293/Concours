@@ -23,7 +23,8 @@ from PIL import Image
 
 PORT = 8089
 THRESHOLD = 0.5       # how sure the model must be of its answer before a wallpaper is set aside
-START_TIMEOUT = 180   # seconds
+START_TIMEOUT = 900   # seconds. Without a strong graphics card it can take many minutes. If the program ends, that shows at once
+ANSWER_TIMEOUT = 300
 NO_TERMINAL = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # Windows would open one for the model
 LARGEST = 1024        # pixels. Some websites have no small version of a picture, and a large one does not fit in the model
 IDLE_SECONDS = 300    # the model leaves the graphics card's memory after this long without work
@@ -120,7 +121,7 @@ class Model:
         kind = "png" if picture.startswith(b"\x89PNG") else "jpeg"
         address = f"data:image/{kind};base64," + base64.b64encode(picture).decode()
         try:
-            reply = requests.post(self.url + "/v1/chat/completions", timeout=120, json={
+            reply = requests.post(self.url + "/v1/chat/completions", timeout=ANSWER_TIMEOUT, json={
                 "messages": [{"role": "user", "content": [
                     {"type": "image_url", "image_url": {"url": address}},
                     {"type": "text", "text": question},

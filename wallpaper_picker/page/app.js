@@ -574,7 +574,7 @@ function paintSetup() {
       downloading: `Downloading: ${gigabytes(there)} of ${gigabytes(size)}`,
       checking: "Checking what was downloaded earlier…",
       unpacking: "Unpacking…",
-      testing: "Testing the model. This can take half a minute…",
+      testing: "Testing the model. This can take half a minute, or many minutes without a strong graphics card…",
       removing: "Removing the model…",
     }[step] || "Starting…",
   }[state];
@@ -594,7 +594,7 @@ function paintSetup() {
     }
   }
   $("setup-detail").textContent = capital(detail || " ").trim();
-  $("setup-problem").textContent = weak ? `${weak} You can set it up anyway, but each wallpaper may take many seconds.`
+  $("setup-problem").textContent = weak ? `${weak} You can set it up anyway, but starting the model may take many minutes, and each wallpaper many seconds.`
     : problem || (app.setup.needs_program && state !== "ready"
       ? "First install llama.cpp, the program that runs the model. With Homebrew, that is: brew install llama.cpp" : "");
 

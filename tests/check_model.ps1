@@ -69,7 +69,7 @@ Check "the model uses the C++ files that the app added" ($used -and -not ($used 
 Check "which gives right answers, in $($setup.tried.seconds) seconds without a graphics card" $setup.tried
 $settings = (State).settings
 Check "and turns its filters on" ($settings.hide_renders -and $settings.only_photos)
-Get-Content "$Output\$name\data\model.log" -Tail 5 -ErrorAction SilentlyContinue | Out-File "$Output\model.txt"
+Get-Content "$Output\$name\data\model.log" -Tail 40 -ErrorAction SilentlyContinue | Out-File "$Output\model.txt"
 
 Ask-Model "remove" | Out-Null
 $setup = Wait-ForSetup 1
