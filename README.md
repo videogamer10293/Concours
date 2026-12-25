@@ -142,7 +142,7 @@ You can turn a filter off without removing it. The model's answers are kept, so 
 
 Open **AI model**, next to **Settings**, and choose **Download and set up**. The app downloads 6.2 GB, checks the files, tries the model, and turns on the filters for renders and art. You can pause the download, or close the app and continue another time. **Remove the model** on the same page deletes it all again.
 
-It needs a graphics card from NVIDIA, AMD or Intel with about 7 GB of free memory, so usually an 8 GB card or better. The app looks at the card after a small download of 31 MB, and warns you before the large one if it seems too weak.
+It needs a graphics card from NVIDIA, AMD or Intel with about 7 GB of free memory, so usually an 8 GB card or better. The app looks at the card after a small download of 31 MB, and warns you before the large one if it seems too weak. You can go on anyway, but without a graphics card the model took 5 minutes to set up and 20 seconds for each question on one of GitHub's machines.
 
 | What | From | License |
 | --- | --- | --- |
