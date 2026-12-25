@@ -27,6 +27,9 @@ $usual = $env:TEMP, $env:TMP
 $env:TEMP = $env:TMP = "$Output\temp"  # these folders are usually inside the real one, where the app refuses to stay
 Expand-Archive (Package $Earlier "portable.zip") "$Output\portable"
 $program = "$Output\portable\$old\$old.exe"
+if (-not (WebView2Version)) {  # or the app would ask about it. check_portable.ps1 checks that
+    Check "adds WebView2" ((Run "$Output\portable\$old\_internal\MicrosoftEdgeWebview2Setup.exe" "/silent /install") -eq 0 -and (WebView2Version))
+}
 $before = Open $options
 Check "version $($before.version) opens" ($before.settings.screen -and $before.version -ne "")
 Choose

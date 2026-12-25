@@ -49,6 +49,14 @@ jobs:
         with:
           name: packages
           path: dist
+      - name: Check that people with version 0.11, which had another name, keep their choices
+        if: matrix.machine == 'windows-2025'
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.11.0 --repo ${{ github.repository }} --dir earlier
+          ./tests/check_rename.ps1 -Earlier earlier -New dist
       - name: Take away Python and WebView2, which a new computer may not have
         shell: powershell
         run: |
@@ -58,14 +66,6 @@ jobs:
             Start-Process -Wait $_.FullName "--uninstall --msedgewebview --system-level --force-uninstall"
           }
           exit 0
-      - name: Check that people with version 0.11, which had another name, keep their choices
-        if: matrix.machine == 'windows-2025'
-        shell: powershell
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download v0.11.0 --repo ${{ github.repository }} --dir earlier
-          ./tests/check_rename.ps1 -Earlier earlier -New dist
       - name: Check both packages
         shell: powershell
         run: |
