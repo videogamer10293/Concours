@@ -139,7 +139,7 @@ async function decideCurrent(decision) {
   if (!cards.length) return;
   const card = cards[current];
   if (decision === "skipped" && card.data.decision === "approved") {
-    return say("You approved this one. To skip the rest of the car, press S on the next photo of it.");
+    return say(`You approved this one. To skip the rest of the ${card.data.group}, skip the next photo of it.`);
   }
   const decided = decide([card], decision); // move on without waiting, so that a quick next key means the next wallpaper
   if (decision === "skipped") leaveOut([card]);
@@ -228,6 +228,7 @@ function addCard(data, index = cards.length) {
   const link = node.querySelector("a");
   link.textContent = data.title;
   link.href = data.link;
+  link.title = `Open this ${data.group} on ${data.site}`;
   const size = node.querySelector(".size");
   size.textContent = data.size.replace("x", " × ");
   size.classList.toggle("small", data.small);
@@ -248,9 +249,11 @@ function addCard(data, index = cards.length) {
 
 const isSaving = ({ data }) => data.decision === "approved" && !data.saved && !data.problem;
 
+const capital = (text) => text[0].toUpperCase() + text.slice(1);
+
 function outcome({ data }) {
   if (data.decision === "rejected") return "Rejected";
-  if (data.decision === "skipped") return "Car skipped";
+  if (data.decision === "skipped") return data.group === "photo" ? "Skipped" : `${capital(data.group)} skipped`;
   if (data.decision === "approved") return data.problem ? "Not saved" : data.saved ? "Saved" : "Saving…";
   return data.reason || "";
 }
@@ -264,13 +267,58 @@ function paintCard(card) {
   tag.title = data.problem || "";
   tag.classList.toggle("problem", Boolean(data.problem));
   node.querySelector(".more").textContent = inPages() && data.others ? `+${data.others}` : "";
-  node.querySelector(".more").title = `${data.others} more of this car`;
+  node.querySelector(".more").title = `${data.others} more of this ${data.group}`;
+  const several = websites(view).length > 1;
+  node.querySelector(".site").textContent = several ? data.site : "";
+  node.querySelector(".caption").classList.toggle("two-lines", several); // or the names would leave no room for the title
   node.querySelector(".skip").hidden = !inPages() || !data.others;
+  node.querySelector(".skip").textContent = `Skip ${data.group}`;
+  node.querySelector(".skip").title = `Show nothing more of this ${data.group}`;
   node.querySelector(".reject").textContent = data.decision === "approved" ? "Remove" : "Reject";
   node.setAttribute("aria-label", [data.title, text || "Not decided"].join(". "));
 }
 
+/** The websites that this list shows. */
+const websites = (list) => app.websites.filter(({ name, ready }) => !app.without[list].includes(name)
+  && (ready || !["review", "hidden"].includes(list)));
+
+function paintWebsites() {
+  const boxes = app.websites.map(({ name, title, ready }) => {
+    const usable = ready || !inPages();
+    const label = document.createElement("label");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = usable && !app.without[view].includes(name);
+    box.dataset.name = name;
+    box.addEventListener("change", () => {
+      box.blur(); // so that Space opens the full-screen view again
+      if (!usable) {
+        box.checked = false;
+        return openSettings("alphacoders-key");
+      }
+      const off = [...$("websites").querySelectorAll("input:not(:checked)")].map(({ dataset }) => dataset.name);
+      const asBefore = ({ name: one, ready }) => ready || !inPages() ? off.includes(one) : app.without[view].includes(one);
+      act(() => changeSettings({ without: { [view]: app.websites.filter(asBefore).map(({ name: one }) => one) } }));
+    });
+    label.append(box, ` ${title}`);
+    if (!usable) label.append(quiet("(needs a key)"));
+    return label;
+  });
+  $("websites").replaceChildren(quiet("Websites"), ...boxes);
+}
+
+function quiet(text) {
+  const span = document.createElement("span");
+  span.className = "quiet";
+  span.textContent = text;
+  return span;
+}
+
+let paintedWebsites = "";
 function paint() {
+  const now = JSON.stringify([view, app.websites, app.without]);
+  if (now !== paintedWebsites) paintWebsites(); // not every second, or a click could miss its box
+  paintedWebsites = now;
   for (const button of $("views").children) {
     button.setAttribute("aria-current", button.dataset.view === view ? "page" : "false");
     const count = button.querySelector(".count");
@@ -285,6 +333,10 @@ function paint() {
   if (document.activeElement !== $("brand")) $("brand").value = settings.brand;
   $("hide-white").checked = settings.hide_white;
   $("hide-renders").checked = settings.hide_renders;
+  const mixed = websites(view).filter((site) => site.mixed).map(({ title }) => title);
+  $("only-photos-choice").hidden = !mixed.length;
+  $("only-photos-help").textContent = `(${mixed.join(" and ")}, uses the same model)`;
+  $("only-photos").checked = settings.only_photos;
   $("model").textContent = {
     off: "",
     missing: "No model is set up yet. The README explains how.",
@@ -310,7 +362,7 @@ function paint() {
   for (const hint of document.querySelectorAll(".for-window")) hint.hidden = !app.window;
   const cars = view === "review" ? undecidedCars().length : 0;
   $("skip-others").hidden = !cars;
-  $("skip-others").textContent = cars === 1 ? "Skip this car" : undecided === cards.length ? `Skip all ${cars} cars` : `Skip the other ${cars} cars`;
+  $("skip-others").textContent = cars === 1 ? "Skip the one left" : undecided === cards.length ? `Skip all ${cars}` : `Skip the other ${cars}`;
   paintFiltering();
   paintEnd();
   if ($("preview").open) paintRoll();
@@ -318,21 +370,24 @@ function paint() {
 
 /** How far the filters are, and why they are not doing anything when they rest. */
 function paintFiltering() {
-  const { counts, filtering, ahead, settings, model } = app;
-  const { review, checked, white, renders, copies } = counts;
-  const waiting = filtering === "working" && (model.state === "starting" || app.trouble);
-  $("filtering").classList.toggle("working", filtering === "working" && !waiting);
+  const { counts, filtering, ahead, settings } = app;
+  const { review } = counts;
+  const { checked, white, renders, copies, art, no_car: noCar } = app.found[view] || app.found.review;
+  $("filtering").classList.toggle("working", filtering === "working");
   $("ready").max = ahead;
   $("ready").value = filtering === "finished" ? ahead : Math.min(review, ahead);
   $("filter-text").textContent = {
-    working: waiting ? `${review} of ${ahead} ready.` : `Checking wallpapers: ${review} of ${ahead} ready…`,
+    working: `Checking wallpapers: ${review} of ${ahead} ready…`,
+    waiting: `${review} of ${ahead} ready.`,
     resting: `${review} ready to review. Checking goes on as you decide.`,
     paused: `${review} ready to review. Checking is paused.`,
-    finished: "Everything here has been checked.",
+    finished: websites("review").length ? "Everything here has been checked." : "No website is chosen under Review.",
   }[filtering];
   const found = [];
   if (settings.hide_white) found.push(`${white} with a very white background`);
   if (settings.hide_renders) found.push(`${renders} that ${renders === 1 ? "looks like a render" : "look like renders"}`);
+  if (noCar) found.push(`${noCar} without a real car`);
+  if (art) found.push(`${art} that ${art === 1 ? "looks" : "look"} like art`);
   if (copies) found.push(`${copies} ${copies === 1 ? "duplicate" : "duplicates"}`);
   $("filter-found").textContent = found.length ? `${checked} checked so far. Set aside: ${found.join(", ")}.` : `${checked} loaded so far.`;
 }
@@ -342,10 +397,12 @@ function paintEnd() {
   const { counts, loading, model } = app;
   let text = "";
   let button = "";
-  if (view === "review" && cards.length < app.batch) {
+  if (!websites(view).length) {
+    if (!cards.length) text = "Choose at least one website above.";
+  } else if (view === "review" && cards.length < app.batch) {
     if (model.state === "starting") text = "Waiting for the model to start. This can take half a minute.";
-    else if (loading === "working" && !app.trouble) text = "Loading wallpapers from wsupercars.com…";
-    if (loading === "finished" && !cards.length) text = "There is nothing more here. Choose another brand, or look through Probably not.";
+    else if (loading === "working") text = "Loading wallpapers…";
+    if (loading === "finished" && !cards.length) text = "There is nothing more here. Choose another brand or website, or look through Probably not.";
     if (loading === "paused") {
       text = `Paused after checking ${app.unattended} more wallpapers without filling this page.`;
       button = "Keep looking";
@@ -455,15 +512,28 @@ function paintRoll() {
   }
   turnedTo = current;
   const text = [card.data.title, card.data.size.replace("x", " × "), outcome(card) || "Not decided",
-    inPages() && card.data.others ? `${card.data.others} more of this car` : ""].filter(Boolean).join(" · ");
+    inPages() && card.data.others ? `${card.data.others} more of this ${card.data.group}` : "",
+    websites(view).length > 1 ? card.data.site : ""].filter(Boolean).join(" · ");
   if ($("preview-title").textContent !== text) $("preview-title").textContent = text;
+  $("preview-skip-text").textContent = canSkip() ? (card.data.group === "photo" ? "Skip" : `Skip ${card.data.group}`) : "Forward";
+}
+
+/** In the full-screen view, → skips the car. After going back, it goes forward over what was already decided. */
+const canSkip = () => inPages() && cards[current]?.data.decision === "new";
+
+function skipOrForward() {
+  if (canSkip()) return decideCurrent("skipped");
+  if (current + 1 < cards.length) return moveTo(current + 1);
+  return say("That was the last one that is ready.");
 }
 
 $("preview").addEventListener("close", () => cards[current]?.node.focus());
 
 // ---------- Settings ----------
 
-$("open-settings").addEventListener("click", () => {
+$("open-settings").addEventListener("click", () => openSettings());
+let removeKey = false;
+function openSettings(field) {
   if (!app) return;
   $("folder-input").value = app.settings.folder;
   $("own-folder").hidden = !app.own_folder;
@@ -475,8 +545,18 @@ $("open-settings").addEventListener("click", () => {
   paintScreenChoice();
   $("settings-error").textContent = "";
   $("version").textContent = `Version ${app.version}`;
+  removeKey = false;
+  paintKey();
   $("settings").showModal();
-});
+  if (field) $(field).focus();
+}
+function paintKey() {
+  const saved = app.settings.has_alphacoders_key && !removeKey;
+  $("alphacoders-key").value = "";
+  $("alphacoders-key").placeholder = saved ? "A key is saved" : "";
+  $("remove-key").hidden = !saved;
+}
+$("remove-key").addEventListener("click", () => { removeKey = true; paintKey(); });
 /** The resolution makes no difference to what is downloaded while that is always the highest. */
 function paintScreenChoice() {
   const custom = $("screen-size").value === "custom";
@@ -500,6 +580,8 @@ $("settings-form").addEventListener("submit", async (event) => {
   try {
     const changes = { folder: $("folder-input").value.trim(), highest: $("highest").checked };
     if (!changes.highest) changes.screen = [Number($("screen-width").value), Number($("screen-height").value)];
+    const key = $("alphacoders-key").value.trim();
+    if (key || removeKey) changes.alphacoders_key = key || null;
     await changeSettings(changes);
     $("settings").close();
   } catch (error) {
@@ -525,7 +607,7 @@ $("brand").addEventListener("change", (event) => {
   event.target.blur(); // so that the letter keys work again
   act(() => changeSettings({ brand: Number(event.target.value) }));
 });
-for (const [id, name] of [["hide-white", "hide_white"], ["hide-renders", "hide_renders"]]) {
+for (const [id, name] of [["hide-white", "hide_white"], ["hide-renders", "hide_renders"], ["only-photos", "only_photos"]]) {
   $(id).addEventListener("change", (event) => {
     event.target.blur(); // so that Space opens the full-screen view again
     act(() => changeSettings({ [name]: event.target.checked }));
@@ -540,7 +622,7 @@ $("end-button").addEventListener("click", () => act(async () => {
 }));
 $("preview-approve").addEventListener("click", () => act(() => decideCurrent("approved")));
 $("preview-reject").addEventListener("click", () => act(() => decideCurrent("rejected")));
-$("preview-skip").addEventListener("click", () => act(() => decideCurrent("skipped")));
+$("preview-skip").addEventListener("click", () => act(skipOrForward));
 $("preview-close").addEventListener("click", () => $("preview").close());
 
 const keys = {
@@ -562,10 +644,11 @@ const previewKeys = {
   ...keys,
   n: undefined, // these two would decide about wallpapers that are not on the screen
   "shift s": undefined,
+  s: undefined, // → does this here
   ArrowUp: keys.a,
   ArrowDown: keys.x,
   ArrowLeft: () => (current ? moveTo(current - 1) : say("This is the first one.")),
-  ArrowRight: () => (current + 1 < cards.length ? moveTo(current + 1) : say("That was the last one that is ready.")),
+  ArrowRight: skipOrForward,
 };
 
 document.addEventListener("keydown", (event) => {
@@ -577,7 +660,7 @@ document.addEventListener("keydown", (event) => {
   const action = ($("preview").open ? previewKeys : keys)[key];
   if (!action || (key === "F11" && !app?.window)) return; // a browser has its own full screen
   event.preventDefault();
-  const moves = $("preview").open ? ["ArrowLeft", "ArrowRight"] : ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
+  const moves = $("preview").open ? (canSkip() ? ["ArrowLeft"] : ["ArrowLeft", "ArrowRight"]) : ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
   if (event.repeat && !moves.includes(key)) return; // holding a key down must not decide about several wallpapers
   act(action);
 });

@@ -1,3 +1,5 @@
+import base64
+import io
 import json
 import math
 import tempfile
@@ -8,20 +10,21 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import requests
+from PIL import Image
 
 from tests.fake_site import DARK, FakeSession, car, photo
+from wallpaper_picker.model import RENDER, Model, ModelError
 from wallpaper_picker.picker import Picker
-from wallpaper_picker.render_check import ModelError, RenderCheck
 from wallpaper_picker.server import Server
-from wallpaper_picker.wsupercars import Site
+from wallpaper_picker.wsupercars import WSupercars
 
 
 class TheLocalServer(unittest.TestCase):
     def setUp(self):
         temp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.server = Server(0)
-        self.server.picker = Picker(temp / "data", Site(FakeSession([car(1, "2026-01-01T00:00:00")]), pause=0),
-                                    RenderCheck(temp / "model", temp / "model.log", port=1), temp / "saved")
+        self.server.picker = Picker(temp / "data", [WSupercars(FakeSession([car(1, "2026-01-01T00:00:00")]), pause=0)],
+                                    Model(temp / "model", temp / "model.log", port=1), temp / "saved")
         self.work()
         threading.Thread(target=self.server.serve_forever, args=(0.05,), daemon=True).start()
         self.addCleanup(lambda: (self.server.shutdown(), self.server.server_close(), self.server.picker.stop()))
@@ -77,19 +80,23 @@ class TheLocalServer(unittest.TestCase):
         self.assertEqual(self.get("/api/cards?view=secrets&limit=1").status_code, 400)
         for body in ([], {"decisions": {"1": "maybe"}}, {"decisions": {"x": "new"}}):
             self.assertEqual(self.post("/api/decide", body).status_code, 400, body)
-        for body in ({"folder": "relative/path"}, {"screen": [0, 1]}, {"hide_white": "yes"}, {"brand": 999}, {"other": 1}):
+        for body in ({"folder": "relative/path"}, {"screen": [0, 1]}, {"hide_white": "yes"}, {"brand": 999}, {"other": 1},
+                     {"without": {"review": ["elsewhere"]}}, {"without": {"settings": []}}, {"alphacoders_key": "two words"}):
             self.assertEqual(self.post("/api/settings", body).status_code, 400, body)
 
 
 class AskingTheModel(unittest.TestCase):
-    def ask(self, words):
+    def ask(self, words, picture=DARK):
         """Score a picture with a stand-in model that answers with these words and chances."""
-        class Model(BaseHTTPRequestHandler):
+        sent = self.sent = []
+
+        class StandIn(BaseHTTPRequestHandler):
             def do_GET(self):
                 self.reply({"status": "ok"})
 
             def do_POST(self):
-                self.rfile.read(int(self.headers["Content-Length"]))
+                question = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                sent.append(question["messages"][0]["content"][0]["image_url"]["url"].partition("base64,")[2])
                 top = [{"token": word, "logprob": math.log(chance)} for word, chance in words.items()]
                 self.reply({"choices": [{"logprobs": {"content": [{"top_logprobs": top}]}}]})
 
@@ -103,23 +110,32 @@ class AskingTheModel(unittest.TestCase):
             def log_message(self, *args):
                 pass
 
-        server = HTTPServer(("127.0.0.1", 0), Model)
+        server = HTTPServer(("127.0.0.1", 0), StandIn)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(lambda: (server.shutdown(), server.server_close()))
-        check = RenderCheck(Path("nowhere"), Path("unused.log"), port=server.server_port)
+        check = Model(Path("nowhere"), Path("unused.log"), port=server.server_port)
         check.start()
         self.assertEqual(check.state, "on", "a model that is already running is used as it is")
-        return check, check.score(DARK)
+        return check, check.ask(RENDER, picture)
 
     def test_turns_yes_and_no_into_a_chance(self):
         self.assertAlmostEqual(self.ask({"Yes": 0.5, " yes": 0.1, "no": 0.2, "maybe": 0.2})[1], 0.75)
+
+    def test_makes_a_picture_fit_the_model(self):
+        for kind, size, expected in (("JPEG", (2560, 1440), ("PNG", (1024, 576))), ("WEBP", (350, 219), ("PNG", (350, 219))),
+                                     ("JPEG", (432, 243), ("JPEG", (432, 243)))):
+            file = io.BytesIO()
+            Image.new("RGB", size).save(file, kind)
+            self.ask({"yes": 0.9}, file.getvalue())
+            image = Image.open(io.BytesIO(base64.b64decode(self.sent[0])))
+            self.assertEqual((image.format, image.size), expected)
 
     def test_rejects_a_model_that_does_not_answer_the_question(self):
         with self.assertRaisesRegex(ModelError, "does not answer yes or no"):
             self.ask({"The": 0.9, "yes": 0.1})
 
     def test_reports_when_no_model_is_set_up(self):
-        check = RenderCheck(Path("nowhere"), Path("unused.log"), port=1)
+        check = Model(Path("nowhere"), Path("unused.log"), port=1)
         check._command = lambda: None
         check.start()
         self.assertEqual(check.state, "missing")

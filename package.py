@@ -35,7 +35,7 @@ The wallpapers you approve are saved in Pictures, unless you choose another fold
 To update: close the app, and drag the folder "{NAME}" from the new zip file to where this one is.
 Choose to replace the files. Do not delete the old folder first, because your choices are in it.
 
-The optional render filter looks for its model in a folder named "model" in this folder.
+The optional model for hiding renders and art goes in a folder named "model" in this folder.
 """
 INSTALLED = "The installer adds this file. It tells the app to keep your choices in %LOCALAPPDATA% and not in this folder.\n"
 

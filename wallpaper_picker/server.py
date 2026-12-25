@@ -69,7 +69,8 @@ class Handler(BaseHTTPRequestHandler):
                 picker.carry_on()  # opening the page is a sign that someone is there
             self._send(200, *FILES[url.path])
         elif picture := re.fullmatch(r"/thumb/(\d{1,12})", url.path):
-            self._send(200, picker.thumbnail(int(picture[1])), "image/jpeg")
+            data = picker.thumbnail(int(picture[1]))
+            self._send(200, data, "image/webp" if data[8:12] == b"WEBP" else "image/png" if data.startswith(b"\x89PNG") else "image/jpeg")
         elif url.path == "/api/state":
             self._json(self._state())
         elif url.path == "/api/cards":

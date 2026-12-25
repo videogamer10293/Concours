@@ -2,19 +2,21 @@ import time
 import unittest
 
 from tests.fake_site import FERRARI, FakeSession, car
-from wallpaper_picker.wsupercars import NotFound, Site, SiteError, best_first
+from wallpaper_picker.site import NotFound, SiteError
+from wallpaper_picker.sizes import best_first
+from wallpaper_picker.wsupercars import WSupercars
 
 THUMB = "https://www.wsupercars.com/thumbnails/Brand/1-0.jpg"
 
 
 def site(*cars, **options):
     session = FakeSession(cars, **options)
-    return Site(session, pause=0), session
+    return WSupercars(session, pause=0), session
 
 
 class ReadingTheSite(unittest.TestCase):
     def test_reads_only_the_desktop_wallpapers_of_a_car_page(self):
-        found, = site(car(1, "2026-01-01T00:00:00", wallpapers=2))[0].cars()
+        found, = site(car(1, "2026-01-01T00:00:00", wallpapers=2))[0].older(None, None, []).cars
         self.assertEqual(found.title, "Car 1 – GT")
         self.assertEqual([thumb.rsplit("/", 1)[1] for _, thumb, _ in found.wallpapers], ["1-0.jpg", "1-1.jpg"])
         self.assertEqual([photo for photo, _, _ in found.wallpapers], ["wsupercars:Brand/1-0", "wsupercars:Brand/1-1"])
@@ -27,7 +29,7 @@ class ReadingTheSite(unittest.TestCase):
         post = session._post(session.cars[0])
         post["content"]["rendered"] = post["content"]["rendered"].replace("https://www.wsupercars.com", "https://example.com")
         session._post = lambda c: post
-        self.assertEqual(client.cars()[0].wallpapers, [])
+        self.assertEqual(client.older(None, None, []).cars[0].wallpapers, [])
 
     def test_brands_are_readable_and_leave_out_site_plumbing(self):
         self.assertEqual(site()[0].brands(), [(FERRARI, "Ferrari"), (12, "Porsche & friends")])
@@ -54,20 +56,20 @@ class GoodManners(unittest.TestCase):
         self.assertAlmostEqual(client.rest_left(), 90, delta=1)
         asked = len(session.asked)
         with self.assertRaisesRegex(SiteError, "asked for a break"):
-            client.cars()
+            client.older(None, None, [])
         self.assertEqual(len(session.asked), asked, "nothing may be requested during the break")
 
     def test_leaves_the_site_alone_after_a_refusal(self):
         client, session = site()
         session.broken["wallpapers"] = 403
         with self.assertRaises(SiteError):
-            client.cars()
+            client.older(None, None, [])
         self.assertGreater(client.rest_left(), 3500)
 
     def test_obeys_robots_txt(self):
         client, session = site(car(1, "2026-01-01T00:00:00"), robots="User-agent: *\nDisallow: /\n")
         with self.assertRaisesRegex(SiteError, "robots.txt"):
-            client.cars()
+            client.older(None, None, [])
         self.assertEqual([url.rsplit("/", 1)[1] for url in session.asked], ["robots.txt"])
 
     def test_a_missing_file_does_not_stop_everything(self):

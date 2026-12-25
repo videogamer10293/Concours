@@ -15,10 +15,13 @@ from pathlib import Path
 import requests
 
 from . import window
+from .alphacoders import AlphaCoders
+from .model import Model
 from .picker import Picker
-from .render_check import RenderCheck
 from .server import NAME, Server
-from .wsupercars import Site
+from .supercars_net import SupercarsNet
+from .wallhaven import Wallhaven
+from .wsupercars import WSupercars
 
 PACKAGED = getattr(sys, "frozen", False)  # the version that needs no Python, see package.py
 CLOSING = 20  # seconds that a copy which was just closed may need to finish
@@ -90,7 +93,7 @@ def run(port: int, data: Path, own_window: bool, open_browser: bool) -> None:
     server = _server(port, own_window, open_browser)
     if not server:
         return
-    server.picker = Picker(data, Site(), RenderCheck(HOME / "model", data / "model.log"),
+    server.picker = Picker(data, [WSupercars(), Wallhaven(), AlphaCoders(), SupercarsNet()], Model(HOME / "model", data / "model.log"),
                            default_folder=_pictures() / "Car Wallpapers", home=HOME if PORTABLE else None)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:

@@ -1,7 +1,7 @@
-"""Optional: ask a vision model running on this computer whether a car is a 3D render.
+"""Optional: ask a vision model running on this computer what a picture shows.
 
-Nothing here runs unless the user switches the check on, and the rest of the app does not
-need it. It uses a ready-made model as is: wsupercars.com asks that its content is not used
+Nothing here runs unless the user has a model and wants one of its checks, and the rest of the app does not
+need it. It uses a ready-made model as is: some of the websites ask that their content is not used
 to train AI, so the app must never train on these pictures or on the user's choices.
 """
 
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import ctypes
+import io
 import math
 import os
 import shutil
@@ -18,17 +19,28 @@ import time
 from pathlib import Path
 
 import requests
+from PIL import Image
 
 PORT = 8089
-THRESHOLD = 0.5       # how sure the model must be before a wallpaper is set aside
+THRESHOLD = 0.5       # how sure the model must be of its answer before a wallpaper is set aside
 START_TIMEOUT = 180   # seconds
 NO_TERMINAL = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # Windows would open one for the model
+LARGEST = 1024        # pixels. Some websites have no small version of a picture, and a large one does not fit in the model
 IDLE_SECONDS = 300    # the model leaves the graphics card's memory after this long without work
-QUESTION = (
+RENDER = (
     "How was this car wallpaper made? Real photographs of real cars often have studio lighting, retouching, "
     "motion blur or a replaced background, and still count as photographs. "
     "Is the car itself a computer-generated 3D render (CGI) rather than a photographed real car? "
     "Answer with one word, yes or no."
+)
+CAR = (
+    "Is a real, full-size car, or a part of one such as its interior, engine or a detail, the main subject of this picture? "
+    "Toy cars, scale models and remote-controlled cars do not count. Answer with one word, yes or no."
+)
+ART = (
+    "Is this picture a drawing, painting, illustration, digital artwork or video game screenshot, rather than a photograph? "
+    "Real photographs of cars often have studio lighting, retouching, motion blur or strong colours, and still count as "
+    "photographs. Answer with one word, yes or no."
 )
 
 
@@ -36,7 +48,7 @@ class ModelError(Exception):
     pass
 
 
-class RenderCheck:
+class Model:
     """Uses llama-server: one that is already running, or one started from the model folder."""
 
     def __init__(self, folder: Path, log: Path, port: int = PORT):
@@ -48,6 +60,10 @@ class RenderCheck:
         self.started = 0.0
         self.state = "off"  # off, missing, starting, on, error
         self.detail = ""
+
+    @property
+    def installed(self) -> bool:
+        return self._command() is not None
 
     def start(self) -> None:
         with self.lock:
@@ -85,14 +101,22 @@ class RenderCheck:
                     self._fail(f"The model took too long to start. Details are in {self.log}.")
             return self.state
 
-    def score(self, jpeg: bytes) -> float:
-        """How likely the car is a render, from 0 to 1."""
-        picture = "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()
+    def ask(self, question: str, picture: bytes) -> float:
+        """How likely the answer is yes, from 0 to 1."""
+        image = Image.open(io.BytesIO(picture))
+        if image.format not in ("JPEG", "PNG") or max(image.size) > LARGEST:  # llama.cpp cannot read WebP
+            image = image.convert("RGB")
+            image.thumbnail((LARGEST, LARGEST))
+            png = io.BytesIO()
+            image.save(png, "PNG")
+            picture = png.getvalue()
+        kind = "png" if picture.startswith(b"\x89PNG") else "jpeg"
+        address = f"data:image/{kind};base64," + base64.b64encode(picture).decode()
         try:
             reply = requests.post(self.url + "/v1/chat/completions", timeout=120, json={
                 "messages": [{"role": "user", "content": [
-                    {"type": "image_url", "image_url": {"url": picture}},
-                    {"type": "text", "text": QUESTION},
+                    {"type": "image_url", "image_url": {"url": address}},
+                    {"type": "text", "text": question},
                 ]}],
                 "max_tokens": 1, "temperature": 0, "logprobs": True, "top_logprobs": 20,
                 "chat_template_kwargs": {"enable_thinking": False},

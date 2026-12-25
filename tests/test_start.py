@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest import mock
 
-from wallpaper_picker import __main__ as start, render_check, window
+from wallpaper_picker import __main__ as start, model, window
 from wallpaper_picker.server import Server
 
 
@@ -107,20 +107,20 @@ class WhereTheDataIs(unittest.TestCase):
 @unittest.skipUnless(os.name == "nt", "uses a feature of Windows")
 class TheModelOnWindows(unittest.TestCase):
     def test_ends_when_the_app_is_ended_by_force(self):
-        code = ("import subprocess, sys, time; from wallpaper_picker.render_check import _end_with_the_app; "
+        code = ("import subprocess, sys, time; from wallpaper_picker.model import _end_with_the_app; "
                 "model = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']); "
                 "_end_with_the_app(model); print(model.pid, flush=True); time.sleep(60)")
         app = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, text=True,
-                               cwd=Path(render_check.__file__).parent.parent)
+                               cwd=Path(model.__file__).parent.parent)
         self.addCleanup(app.stdout.close)
-        model = int(app.stdout.readline())
-        self.assertTrue(_runs(model))
+        process = int(app.stdout.readline())
+        self.assertTrue(_runs(process))
         app.kill()
         app.wait(10)
         end = time.monotonic() + 10
-        while _runs(model) and time.monotonic() < end:
+        while _runs(process) and time.monotonic() < end:
             time.sleep(0.1)
-        self.assertFalse(_runs(model))
+        self.assertFalse(_runs(process))
 
 
 def _runs(process: int) -> bool:

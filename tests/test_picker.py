@@ -11,8 +11,8 @@ from tests.fake_site import FERRARI, PORSCHE, FakeSession, car, photo, picture
 from wallpaper_picker import picker as picker_module
 from wallpaper_picker.filters import is_very_white
 from wallpaper_picker.picker import AHEAD, BATCH, Picker
-from wallpaper_picker.render_check import ModelError
-from wallpaper_picker.wsupercars import Site, SiteError
+from wallpaper_picker.model import ModelError
+from wallpaper_picker.wsupercars import WSupercars
 
 
 class FakeModel:
@@ -32,7 +32,7 @@ class FakeModel:
     def refresh(self):
         return self.state
 
-    def score(self, jpeg):
+    def ask(self, question, picture):
         if self.broken:
             self.state, self.detail = "error", "The model stopped answering."
             raise ModelError(self.detail)
@@ -51,7 +51,8 @@ class PickerTest(unittest.TestCase):
         self.folder = self.temp / "Pictures" / "Car Wallpapers"
         self.session = FakeSession(cars)
         self.model = model or FakeModel()
-        self.picker = Picker(self.temp / "data", Site(self.session, pause=0), self.model, self.folder)
+        self.picker = Picker(self.temp / "data", [WSupercars(self.session, pause=0)], self.model, self.folder)
+        self.site = self.picker.sites["wsupercars"]
         self.addCleanup(self.picker.stop)
         self.picker.library.change_settings({"screen": [2560, 1440]})
         return self.picker
@@ -103,10 +104,8 @@ class UsingTheSiteResponsibly(PickerTest):
         self.make(car(1, "2026-01-01T00:00:00", wallpapers=2))
         self.session.broken["thumbnails/Brand/1-0"] = 500
         for _ in range(12):
-            try:
-                self.work()
-            except SiteError:
-                self.picker.site.rest_until = 0  # as if the pause after an error were over
+            self.work()
+            self.site.rest_until = 0  # as if the pause after an error were over
         self.assertEqual(self.session.count("1-0.jpg"), picker_module.TRIES)
         self.assertEqual(len(self.review()), 1)
         self.assertEqual(self.picker.state()["loading"], "finished")
@@ -280,13 +279,13 @@ class SavingWallpapers(PickerTest):
         self.make(car(1, "2026-01-01T00:00:00"))
         self.work()
         wallpaper = self.approve_first()
-        download = self.picker.site.picture
+        download = self.site.picture
 
         def slow(address):
             self.picker.decide({wallpaper: "rejected"})
             return download(address)
 
-        self.picker.site.picture = slow
+        self.site.picture = slow
         self.work()
         self.assertEqual(self.files(), [])
 
@@ -425,7 +424,7 @@ class FilterProgress(PickerTest):
 class TheOptionalModel(PickerTest):
     def test_the_app_does_not_touch_the_model_unless_it_is_switched_on(self):
         self.make(*[car(n, date, wallpapers=1) for n, date in enumerate(dates(3), 1)])
-        self.model.start = self.model.score = lambda *a: self.fail("the model was used")
+        self.model.start = self.model.ask = lambda *a: self.fail("the model was used")
         self.picker.start()
         deadline = time.time() + 5
         while len(self.review()) < 3 and time.time() < deadline:

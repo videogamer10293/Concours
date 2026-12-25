@@ -15,9 +15,11 @@ from PIL import Image
 
 from . import __version__, looks
 from .filters import is_very_white
-from .library import ALL_BRANDS, Library
-from .render_check import ModelError, RenderCheck
-from .wsupercars import CARS_PER_PAGE, DAY, NotFound, Site, SiteError, best_first, sharpness
+from .library import ALL_BRANDS, COUNTED, FOUND, Library
+from .model import ART, CAR, RENDER, THRESHOLD, Model, ModelError
+from .site import DAY, NotFound, Site, SiteError
+from .sizes import best_first, sharpness
+from .wsupercars import WSupercars
 
 BATCH = 24                     # wallpapers on one page
 AHEAD = 60                     # the most to have ready. Fewer are enough for someone who decides slowly: one page, and
@@ -32,30 +34,34 @@ DECISIONS = ("new", "approved", "rejected", "skipped")
 COPIES = {"approved": "Same photo as one you approved", "rejected": "Same photo as one you rejected",
           "skipped": "Same photo as one you rejected",
           "new": "Same photo as another one"}
+REASONS = {"white": "White background", "no car": "No real car", "art": "Looks like art", "render": "Looks like a render"}
 
 
 class Picker:
-    def __init__(self, data: Path, site: Site, render_check: RenderCheck, default_folder: Path,
-                 home: Path | None = None):
+    def __init__(self, data: Path, sites: list[Site], model: Model, default_folder: Path, home: Path | None = None):
         """`home` is the app's folder, if it may be moved. Folders and files inside it are remembered from there."""
         self.home = home
         self.thumbs = data / "thumbs"
         self.thumbs.mkdir(parents=True, exist_ok=True)
-        self.library = Library(data / "library.db")
+        self.sites = {site.name: site for site in sites}
+        self.library = Library(data / "library.db", mixed=" ".join(site.name for site in sites if site.mixed))
         self.looks = {wallpaper: looks.from_text(look) for wallpaper, look in self.library.looks().items()}
-        self.site = site
-        self.render_check = render_check
+        self.model = model
         self.default_folder = default_folder
         self.loaded = 0            # requests made for the review page since the user last did something
         self.decided: deque[float] = deque(maxlen=AHEAD)  # when the last decisions were made
+        self.last_turn: dict[str, float] = {}  # when something was last loaded from each website
         self.failures = Counter()  # failed tries per wallpaper since the app started
         self.problem: str | None = None
         self.stopping = False
         self.wake = threading.Event()
         self.thread = threading.Thread(target=self._run, daemon=True)
+        self._set_up_sites()
+        if self.library.settings()["only_photos"] is None and model.installed:
+            self.library.change_settings({"only_photos": True})
 
     def start(self) -> None:
-        self._use_model(self.library.settings()["hide_renders"])
+        self._use_model()
         self.thread.start()
 
     def stop(self) -> None:
@@ -63,7 +69,7 @@ class Picker:
         self.wake.set()
         if self.thread.is_alive():
             self.thread.join(5)
-        self.render_check.stop()
+        self.model.stop()
         if not self.thread.is_alive():
             self.library.close()
 
@@ -94,19 +100,43 @@ class Picker:
 
     @property
     def model_in_use(self) -> bool:
-        return self.library.settings()["hide_renders"] and self.render_check.state in ("starting", "on")
+        return self._model_wanted() and self.model.state in ("starting", "on")
+
+    def _model_wanted(self) -> bool:
+        settings = self.library.settings()
+        return settings["hide_renders"] or bool(settings["only_photos"] and any(site.mixed for site in self._chosen("review")))
+
+    def _chosen(self, view: str) -> list[Site]:
+        """The websites that the user wants to see in this list, without those that are not set up yet."""
+        without = self.library.settings()["without"].get(view, [])
+        return [site for site in self.sites.values()
+                if site.name not in without and (site.ready or view in ("approved", "rejected"))]
+
+    def _names(self, view: str) -> list[str]:
+        return [site.name for site in self._chosen(view)]
 
     def state(self) -> dict:
-        counts = self.library.counts(self.model_in_use)
-        filtering = self._filtering(counts)
+        by_site = self.library.counts(self.model_in_use)
+        counts = {name: self._total(by_site, "review", name) for name in COUNTED}
+        for view in ("hidden", "approved", "rejected"):  # the user can choose other websites there
+            counts[view] = self._total(by_site, view, view)
+        found = {view: {name: self._total(by_site, view, name) for name in FOUND} for view in ("review", "hidden")}
+        filtering = self._filtering(by_site)
+        settings = self.library.settings()
+        without, key = settings.pop("without"), settings.pop("alphacoders_key")
         return {
-            "counts": counts,
+            "counts": counts | self.library.saving(),
+            "found": found,  # by the filters
             "brands": self.library.brands(),
-            "settings": self.library.settings() | {"folder": str(self.folder)},
+            "settings": settings | {"folder": str(self.folder), "has_alphacoders_key": bool(key),
+                                    "only_photos": bool(settings["only_photos"])},
+            "websites": [{"name": site.name, "title": site.title, "mixed": site.mixed, "ready": site.ready}
+                         for site in self.sites.values()],
+            "without": {view: without.get(view, []) for view in VIEWS},
             "filtering": filtering,
             "loading": "ready" if counts["review"] >= BATCH else filtering,
-            "trouble": self.site.trouble if self.site.rest_left() else self.problem,
-            "model": {"state": self.render_check.state, "detail": self.render_check.detail},
+            "trouble": " ".join([site.trouble for site in self._chosen("review") if site.rest_left()]) or self.problem,
+            "model": {"state": self.model.state, "detail": self.model.detail},
             "batch": BATCH,
             "ahead": self.ahead,
             "unattended": UNATTENDED,
@@ -114,27 +144,36 @@ class Picker:
             "own_folder": self.home and str(self.home / "Wallpapers"),  # offered in Settings
         }
 
-    def _filtering(self, counts: dict) -> str:
+    def _total(self, by_site: dict, view: str, *names: str) -> int:
+        return sum(by_site.get(site, {}).get(name, 0) for site in self._names(view) for name in names)
+
+    def _filtering(self, by_site: dict) -> str:
         """What loading and filtering are doing: working, or why not."""
-        if counts["review"] >= self.ahead:
+        if self._total(by_site, "review", "review") >= self.ahead:
             return "resting"
-        progress = self.library.progress(self.library.settings()["brand"])
-        if progress and progress["finished"] and not counts["unseen"] and not counts["unscored"]:
+        unscored = self._total(by_site, "review", "unscored")
+        if unscored and self.model.state == "starting":
+            return "waiting"
+        unfinished = [site for site in self._chosen("review") if not self._is_finished(site, by_site)]
+        if not unfinished and not unscored:
             return "finished"
-        return "paused" if self.loaded >= UNATTENDED and not counts["unscored"] else "working"
+        if self.loaded >= UNATTENDED and not unscored:
+            return "paused"
+        return "working" if unscored or any(not site.rest_left() for site in unfinished) else "waiting"
+
+    def _is_finished(self, site: Site, by_site: dict) -> bool:
+        progress = self.library.progress(site.name, self.library.settings()["brand"])
+        return bool(progress and progress["finished"] and not by_site.get(site.name, {}).get("unseen"))
 
     def cards(self, view: str, limit: int) -> list[dict]:
         screen, settings = self.screen, self.library.settings()
         cards = []
-        for w in self.library.cards(view, limit, self.model_in_use):
-            size = _saved_size(w) or best_first(w["sizes"], screen, settings["highest"])[0]
-            reason = None
-            if view == "hidden":
-                reason = (COPIES[w["copy_of"]] if w["same_as"] else
-                          "White background" if w["white"] and settings["hide_white"] else "Looks like a render")
+        for w in self.library.cards(view, limit, self._names(view), self.model_in_use):
+            size, site = _saved_size(w) or best_first(w["sizes"], screen, settings["highest"])[0], self.sites[w["site"]]
             cards.append({
-                "id": w["id"], "title": w["title"], "link": w["link"], "decision": w["decision"], "reason": reason,
-                "car": w["car"], "opened": bool(w["opened"]), "others": w["others"],
+                "id": w["id"], "title": w["title"], "link": w["link"], "decision": w["decision"],
+                "reason": COPIES[w["copy_of"]] if w["reason"] == "copy" else REASONS.get(w["reason"]),
+                "car": w["car"], "opened": bool(w["opened"]), "others": w["others"], "site": site.title, "group": site.group,
                 "size": size, "small": sharpness(size, screen) < 1, "saved": bool(w["file"]), "problem": w["problem"],
             })
         return cards
@@ -160,8 +199,13 @@ class Picker:
     def change_settings(self, changes: dict) -> None:
         """Check and store settings. Raises ValueError with a message for the user."""
         for name, value in changes.items():
-            if name in ("hide_white", "hide_renders", "highest"):
+            if name in ("hide_white", "hide_renders", "only_photos", "highest"):
                 valid = isinstance(value, bool)
+            elif name == "without":  # {list: [websites to leave out of it]}, only for the lists that change
+                valid = (isinstance(value, dict) and set(value) <= set(VIEWS)
+                         and all(isinstance(names, list) and all(name in self.sites for name in names) for names in value.values()))
+            elif name == "alphacoders_key":
+                valid = value is None or isinstance(value, str) and re.fullmatch(r"[\x21-\x7e]{8,200}", value)
             elif name == "brand":
                 valid = value == ALL_BRANDS or any(value == brand["id"] for brand in self.library.brands())
             elif name == "screen":
@@ -173,7 +217,8 @@ class Picker:
                 valid = False
             if not valid:
                 raise ValueError({"folder": "Enter the full path of a folder.",
-                                  "screen": "Enter the width and height of your screen in pixels."}.get(name, "Unknown setting."))
+                                  "screen": "Enter the width and height of your screen in pixels.",
+                                  "alphacoders_key": "That does not look like a key of Alpha Coders."}.get(name, "Unknown setting."))
         if "folder" in changes:
             try:
                 Path(changes["folder"]).mkdir(parents=True, exist_ok=True)
@@ -181,10 +226,23 @@ class Picker:
                 raise ValueError(f"That folder cannot be used: {error.strerror}.") from error
             folder = Path(changes["folder"])
             changes["folder"] = None if folder == self.default_folder else self._remember(folder)
+        if "without" in changes:
+            changes["without"] = self.library.settings()["without"] | changes["without"]
+        new_screen = "screen" in changes and changes["screen"] != self.library.settings()["screen"]
         self.library.change_settings(changes)
-        if "hide_renders" in changes:
-            self._use_model(changes["hide_renders"])
+        self._set_up_sites()
+        if new_screen:
+            for site in self.sites.values():
+                if site.mixed:  # these are asked only for wallpapers that are large enough
+                    self.library.read_again(site.name)
+        if {"hide_renders", "only_photos", "without"} & set(changes):
+            self._use_model()
         self.carry_on()
+
+    def _set_up_sites(self) -> None:
+        settings = self.library.settings()
+        for site in self.sites.values():
+            site.set_up(settings)
 
     def retry_saving(self) -> None:
         self.failures.clear()
@@ -196,13 +254,13 @@ class Picker:
         self.loaded = 0
         self.wake.set()
 
-    def _use_model(self, wanted: bool) -> None:
-        if wanted:
-            self.render_check.start()
-            if self.render_check.state == "missing":
-                self.library.change_settings({"hide_renders": False})
-        else:
-            self.render_check.stop()
+    def _use_model(self) -> None:
+        if self._model_wanted():
+            self.model.start()
+            if self.model.state == "missing":
+                self.library.change_settings({"hide_renders": False, "only_photos": None})
+        elif self.model.state != "missing":  # that message stays, because it explains why the box cannot be ticked
+            self.model.stop()
 
     # ---------- The background loop ----------
 
@@ -212,8 +270,8 @@ class Picker:
             try:
                 busy = self.step()
                 self.problem = None
-            except (SiteError, ModelError):
-                pass  # the site and the model keep their own message for the page
+            except ModelError:
+                busy = True  # the model keeps its own message for the page
             except Exception as error:  # keep the app alive, but do not hide what happened
                 traceback.print_exc()
                 self.problem = f"Something went wrong: {error}"
@@ -223,21 +281,42 @@ class Picker:
 
     def _nap(self) -> float | None:
         """Seconds until there may be something to do. None: until the user does something."""
-        if self.render_check.state == "starting":
+        if self.model.state == "starting":
             return 0.5
-        return self.site.rest_left() or (5 if self.problem else None)
+        return min(filter(None, (site.rest_left() for site in self.sites.values())), default=5 if self.problem else None)
 
     def step(self) -> bool:
-        """Do the next useful thing, at most one request to the site. False if there is nothing to do."""
+        """Do the next useful thing, at most one request to a website. False if there is nothing to do."""
         if self._recognise_one() or self._score_one():
             return True
         brand = self.library.settings()["brand"]
-        if self._refresh_lists(brand):
+        sites = [site for site in self._chosen("review") if not site.rest_left()]
+        if any(self._try(site, self._refresh_lists, brand) for site in sites):
             return True
-        counts = self.library.counts(self.model_in_use)
-        ready = counts["review"] + counts["unscored"]
-        return ((counts["following"] < FOLLOWING and self._load(brand, opened=True)) or (ready < BATCH and self._load(brand))
-                or self._save_one() or (ready < self.ahead and self._load(brand)))
+        by_site = self.library.counts(self.model_in_use)
+        ready = self._total(by_site, "review", "review", "unscored")
+        following = self._total(by_site, "review", "following")
+
+        def ready_of(site):
+            return sum(by_site.get(site.name, {}).get(name, 0) for name in ("review", "unscored"))
+        # They take turns. Each has a share of the page ready, also if another one has a long queue
+        sites.sort(key=lambda site: self.last_turn.get(site.name, 0))
+        behind = [site for site in sites if ready_of(site) < BATCH // len(sites)]
+
+        def load(which, **how):
+            return any(self._try(site, self._load, brand, **how) for site in which)
+        return ((following < FOLLOWING and load(sites, opened=True)) or load(behind) or (ready < BATCH and load(sites))
+                or self._save_one() or (ready < self.ahead and load(sites)))
+
+    def _try(self, site: Site, action, *arguments, **options) -> bool:
+        """Do something that may need a website. If that fails, the site rests for a while and the others go on."""
+        try:
+            return action(site, *arguments, **options)
+        except NotFound:
+            site._rest(60 * 60, f"{site.title} no longer has the list that the app reads.")
+        except SiteError:
+            pass  # the site keeps its own message for the page
+        return True
 
     def _recognise_one(self) -> bool:
         """Take the fingerprint of a new thumbnail, and look for the same photo among all earlier ones."""
@@ -256,54 +335,65 @@ class Picker:
         return True
 
     def _score_one(self) -> bool:
-        if not self.model_in_use or self.render_check.refresh() != "on":
+        """Ask the model about one thumbnail. As soon as one answer sets it aside, the other questions are not needed."""
+        if not self.model_in_use or self.model.refresh() != "on":
             return False
-        wallpaper = self.library.next_unscored()
+        wallpaper = self.library.next_unscored(self._names("review"))
         if not wallpaper:
             return False
-        self.library.set_render(wallpaper["id"], self.render_check.score(self.thumbnail(wallpaper["id"])))
+        picture = self.thumbnail(wallpaper["id"])
+        answers = {}
+        if wallpaper["ask_photo"]:
+            answers["is_car"] = self.model.ask(CAR, picture)
+            answers["art"] = self.model.ask(ART, picture)
+        if wallpaper["ask_render"] and answers.get("is_car", 1) >= THRESHOLD > answers.get("art", 0):
+            answers["render"] = self.model.ask(RENDER, picture)
+        self.library.set_answers(wallpaper["id"], **answers)
         return True
 
-    def _refresh_lists(self, brand: int) -> bool:
+    def _refresh_lists(self, site: Site, brand: int) -> bool:
         """Now and then, look for new brands and for new cars at the top of the list."""
-        if time.time() - self.library.settings().get("brands_read", 0) > BRANDS_AFTER:
-            self.library.set_brands(self.site.brands())
+        if isinstance(site, WSupercars) and time.time() - self.library.settings().get("brands_read", 0) > BRANDS_AFTER:
+            self.library.set_brands(site.brands())
             self.library.change_settings({"brands_read": time.time()})
             return True
-        progress = self.library.progress(brand)
-        if not progress or not progress["newest"] or time.time() - progress["checked"] < NEW_CARS_AFTER:
+        progress = self.library.progress(site.name, brand)
+        if not progress or not progress["newest"] or (time.time() - progress["checked"] < NEW_CARS_AFTER and not progress["checking"]):
             return False
-        cars = self.site.cars(brand, newer_than=progress["newest"],
-                              seen=self.library.cars_on(brand, progress["newest"]))
-        self.library.add_cars(brand, cars, caught_up=len(cars) < CARS_PER_PAGE)
+        page = site.newer(self._brand(brand), progress, self.library.cars_on(site.name, brand, progress["newest"]))
+        self.library.add_newer(site.name, brand, page.cars, page.last, in_order=isinstance(site, WSupercars))
         return True
 
-    def _load(self, brand: int, opened: bool = False) -> bool:
+    def _brand(self, brand: int) -> dict | None:
+        """The brands are those of wsupercars. Other websites are searched for the same name."""
+        return next((one for one in self.library.brands() if one["id"] == brand), None)
+
+    def _load(self, site: Site, brand: int, opened: bool = False) -> bool:
         """One request for the review page: a missing thumbnail, or else the next cars on the list.
 
         `opened`: only a thumbnail, and only of a car that the user is deciding about.
         """
         if self.loaded >= UNATTENDED:
             return False
-        wallpaper = self.library.next_without_thumbnail(opened)
+        self.last_turn[site.name] = time.monotonic()
+        wallpaper = self.library.next_without_thumbnail([site.name], opened)
         if wallpaper:
-            self._fetch_thumbnail(wallpaper)
+            self._fetch_thumbnail(site, wallpaper)
         elif opened:
             return False
         else:
-            progress = self.library.progress(brand)
+            progress = self.library.progress(site.name, brand)
             if progress and progress["finished"]:
                 return False
-            oldest = progress and progress["oldest"]
-            cars = self.site.cars(brand, older_than=oldest, seen=oldest and self.library.cars_on(brand, oldest))
-            self.library.add_cars(brand, cars, finished=len(cars) < CARS_PER_PAGE)
+            page = site.older(self._brand(brand), progress, progress and self.library.cars_on(site.name, brand, progress["oldest"]))
+            self.library.add_older(site.name, brand, page.cars, page.last, in_order=isinstance(site, WSupercars))
         self.loaded += 1
         return True
 
-    def _fetch_thumbnail(self, wallpaper: dict) -> None:
+    def _fetch_thumbnail(self, site: Site, wallpaper: dict) -> None:
         """Fetch the thumbnail once. The same copy is used for the filters and on the page."""
         try:
-            data = self.site.thumbnail(wallpaper["thumb_url"])
+            data = site.thumbnail(wallpaper["thumb_url"])
         except NotFound:
             return self.library.no_thumbnail(wallpaper["id"])
         except SiteError:
@@ -318,13 +408,14 @@ class Picker:
 
     def _save_one(self) -> bool:
         """Download one approved wallpaper, in the best size for the user's screen or the highest there is."""
-        wallpaper = self.library.next_to_save()
-        if not wallpaper:
-            return False
+        wallpaper = self.library.next_to_save([site.name for site in self.sites.values() if not site.rest_left()])
+        return bool(wallpaper) and self._try(self.sites[wallpaper["site"]], self._save, wallpaper)
+
+    def _save(self, site: Site, wallpaper: dict) -> bool:
         for size in best_first(wallpaper["sizes"], self.screen, self.library.settings()["highest"]):
             address = wallpaper["sizes"][size]
             try:
-                data = self.site.picture(address)
+                data = site.picture(address)
             except NotFound:
                 continue
             except SiteError as error:
@@ -341,7 +432,7 @@ class Picker:
             if not self.library.saved(wallpaper["id"], self._remember(file), was_there) and not was_there:
                 file.unlink()
             return True
-        self.library.not_saved(wallpaper["id"], "wsupercars.com no longer has this wallpaper.")
+        self.library.not_saved(wallpaper["id"], f"{site.title} no longer has this wallpaper.")
         return True
 
     def _failed_too_often(self, wallpaper: int) -> bool:
@@ -372,8 +463,9 @@ def _saved_size(wallpaper: dict) -> str | None:
     """The size that was really saved, which the settings may no longer choose. Each size has its own file name."""
     if not wallpaper["file"]:
         return None
-    saved = re.sub(r"(?<=\d{4})-\d+$", "", Path(wallpaper["file"]).stem)  # without the number of a second copy
-    return next((size for size, address in wallpaper["sizes"].items() if Path(_file_name(address)).stem == saved), None)
+    saved = Path(wallpaper["file"]).stem
+    sizes = {Path(_file_name(address)).stem: size for size, address in wallpaper["sizes"].items()}
+    return sizes.get(saved) or sizes.get(re.sub(r"-\d+$", "", saved))  # without the number of a second copy
 
 
 def _file_name(address: str) -> str:

@@ -20,10 +20,12 @@
     <button type="button" id="open-settings">Settings</button>
   </header>
 
+  <section class="tools" id="websites" role="group" aria-label="Websites to show in this list"></section>
   <section class="tools for-review" aria-label="What to show">
     <label>Brand <select id="brand"><option value="0">All brands, newest first</option></select></label>
     <label><input type="checkbox" id="hide-white"> Hide very white backgrounds</label>
     <label><input type="checkbox" id="hide-renders"> Hide obvious renders <span class="quiet">(optional, uses a model on this PC)</span></label>
+    <label id="only-photos-choice"><input type="checkbox" id="only-photos"> Hide art and pictures without a car <span class="quiet" id="only-photos-help"></span></label>
     <span id="model" class="quiet" role="status"></span>
   </section>
   <section class="tools for-review" id="filtering" aria-label="Progress of the filters">
@@ -55,7 +57,7 @@
       <span><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> move</span>
       <span class="for-window" hidden><kbd>F11</kbd> full screen</span>
     </p>
-    <button type="button" id="skip-others" class="for-review" title="Shift+S. Nothing more of these cars is loaded." hidden></button>
+    <button type="button" id="skip-others" class="for-review" title="Shift+S. Nothing more of these cars and galleries is loaded." hidden></button>
     <button type="button" id="next" class="main for-review"></button>
   </footer>
 
@@ -67,11 +69,12 @@
         <div class="actions">
           <button type="button" class="approve">Approve</button>
           <button type="button" class="reject">Reject</button>
-          <button type="button" class="skip" title="Show nothing more of this car">Skip car</button>
+          <button type="button" class="skip"></button>
         </div>
       </div>
       <div class="caption">
-        <a target="_blank" rel="noopener noreferrer" title="Open this car on wsupercars.com"></a>
+        <a target="_blank" rel="noopener noreferrer"></a>
+        <span class="site quiet"></span>
         <span class="more quiet"></span>
         <span class="size"></span>
       </div>
@@ -91,14 +94,13 @@
       <p id="preview-title" role="status"></p>
       <p class="keys">
         <span><kbd>←</kbd> back</span>
-        <span><kbd>→</kbd> forward</span>
         <span class="if-room"><kbd>U</kbd> undo</span>
         <span class="if-room"><kbd>Space</kbd> close</span>
         <span class="for-window" hidden><kbd>F11</kbd> full screen</span>
       </p>
       <button type="button" id="preview-approve" class="approve"><kbd>↑</kbd> Approve</button>
       <button type="button" id="preview-reject" class="reject"><kbd>↓</kbd> Reject</button>
-      <button type="button" id="preview-skip" class="for-review"><kbd>S</kbd> Skip car</button>
+      <button type="button" id="preview-skip"><kbd>→</kbd> <span id="preview-skip-text"></span></button>
       <button type="button" id="preview-close">Close</button>
     </div>
   </dialog>
@@ -131,6 +133,14 @@
         </div>
         <p id="screen-help" class="quiet"></p>
       </fieldset>
+      <label for="alphacoders-key">Key for Alpha Coders</label>
+      <div class="screen">
+        <input id="alphacoders-key" type="text" spellcheck="false" autocomplete="off">
+        <button type="button" id="remove-key">Remove</button>
+      </div>
+      <p class="quiet">This website only answers apps that have a key. Get a free personal one with an account on
+        <a href="https://api.alphacoders.com/api/instructions" target="_blank" rel="noopener noreferrer">alphacoders.com</a>.
+        It is kept on this computer and sent to that website only.</p>
       <p id="settings-error" role="alert"></p>
       <div class="buttons">
         <span id="version" class="quiet"></span>

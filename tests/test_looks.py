@@ -68,8 +68,20 @@ class NeverTwice(PickerTest):
         self.assertEqual(self.picker.looks, {number: looks.from_text(look) for number, look in self.picker.library.looks().items()})
 
 
+# What a library was like in earlier versions, by its number
+VERSION_1 = """
+    DROP INDEX cars_by_number; ALTER TABLE cars DROP COLUMN site; ALTER TABLE cars DROP COLUMN number;
+    ALTER TABLE wallpapers DROP COLUMN is_car; ALTER TABLE wallpapers DROP COLUMN art;
+    CREATE TABLE old(brand INTEGER PRIMARY KEY, newest TEXT NOT NULL, oldest TEXT NOT NULL, finished INTEGER NOT NULL, checked REAL NOT NULL);
+    INSERT INTO old SELECT brand, newest, oldest, finished, checked FROM progress;
+    DROP TABLE progress; ALTER TABLE old RENAME TO progress; PRAGMA user_version = 1;"""
+VERSION_0 = VERSION_1 + """
+    DROP INDEX wallpapers_by_photo; ALTER TABLE wallpapers DROP COLUMN photo;
+    ALTER TABLE wallpapers DROP COLUMN look; ALTER TABLE wallpapers DROP COLUMN same_as; PRAGMA user_version = 0;"""
+
+
 class AnEarlierLibrary(PickerTest):
-    def test_gets_ids_and_fingerprints_and_keeps_every_decision(self):
+    def upgrade(self, earlier):
         self.make(car(2, "2026-01-02T00:00:00"), car(1, "2026-01-01T00:00:00", copies={0: (2, 0)}))
         self.work()
         decided = self.review()[1]["id"]
@@ -78,21 +90,38 @@ class AnEarlierLibrary(PickerTest):
         path = self.temp / "old.db"
         db = sqlite3.connect(path)
         self.picker.library.db.backup(db)
-        db.executescript("""DROP INDEX wallpapers_by_photo; ALTER TABLE wallpapers DROP COLUMN photo;
-                            ALTER TABLE wallpapers DROP COLUMN look; ALTER TABLE wallpapers DROP COLUMN same_as;
-                            PRAGMA user_version = 0;""")
+        db.executescript(earlier)
         db.close()
         self.picker.library.close()
         self.picker.library, self.picker.looks = Library(path), {}
         self.assertTrue((self.temp / "old-before-upgrade.db").exists())
-        self.assertEqual(self.review(), [], "nothing is shown before it was compared")
-        asked = len(self.session.asked)
-        self.work()
-        self.assertEqual(len(self.session.asked), asked, "the upgrade needs nothing from the website")
+        return decided
+
+    def check(self, decided):
         self.assertEqual([card["id"] for card in self.picker.cards("rejected", 9)], [decided])
         self.assertEqual((len(self.review()), len(self.picker.cards("hidden", 9))), (2, 1))
         photos = [row["photo"] for row in self.picker.library._all("SELECT photo FROM wallpapers ORDER BY photo")]
         self.assertEqual(photos[:2], ["wsupercars:Brand/1-0", "wsupercars:Brand/1-1"])
+
+    def test_gets_ids_and_fingerprints_and_keeps_every_decision(self):
+        decided = self.upgrade(VERSION_0)
+        self.assertEqual(self.review(), [], "nothing is shown before it was compared")
+        asked = len(self.session.asked)
+        self.work()
+        self.assertEqual(len(self.session.asked), asked, "the upgrade needs nothing from the website")
+        self.check(decided)
+
+    def test_from_before_there_were_several_websites_goes_on_where_it_was(self):
+        decided = self.upgrade(VERSION_1)
+        self.check(decided)
+        asked = len(self.session.asked)
+        self.work()
+        self.assertEqual(len(self.session.asked), asked)
+        self.session.cars.append(car(3, "2026-01-03T00:00:00", wallpapers=1))
+        with self.picker.library.db:
+            self.picker.library.db.execute("UPDATE progress SET checked = 0")
+        self.work()
+        self.assertIn("Car 3 – GT", [card["title"] for card in self.review()])
 
 
 del PickerTest  # or its tests would run here again

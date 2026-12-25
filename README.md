@@ -1,8 +1,8 @@
 # Car wallpaper picker
 
-Shows you car wallpapers from [wsupercars.com](https://www.wsupercars.com) a page at a time. You approve the ones you like, and each approved wallpaper is downloaded into one folder that your desktop's own slideshow can shuffle.
+Shows you car wallpapers from several websites a page at a time. You approve the ones you like, and each approved wallpaper is downloaded into one folder that your desktop's own slideshow can shuffle.
 
-Very white backgrounds are set aside for you. Obvious 3D renders can be too, if you add an AI model that runs on your own computer. That part is optional.
+Very white backgrounds are set aside for you. Obvious 3D renders, art and pictures without a car can be too, if you add an AI model that runs on your own computer. That part is optional.
 
 ## Start it
 
@@ -34,19 +34,33 @@ python3 -m venv .venv
 
 If no window can be opened there, the app uses your browser.
 
+## Choose websites
+
+| Website | What it has |
+| --- | --- |
+| [wsupercars](https://www.wsupercars.com) | Wallpapers by car, mostly the manufacturers' own pictures |
+| [Supercars.net](https://www.supercars.net) | Photo galleries: new cars, cars for sale, races and historic motorsport |
+| [Wallhaven](https://wallhaven.cc) | Wallpapers added by its users: photos, but also art and game pictures |
+| [Alpha Coders](https://alphacoders.com) | The same kind of mix. It needs a key, see below |
+
+The boxes at the top of the page say which websites you see. Each tab remembers its own choice, so you can review wallpapers from one website and look through the approved ones from all of them. A website that is not ticked in **Review** is not contacted, except to save a wallpaper that you approved. With several ticked, the page takes turns between them.
+
+- **Wallhaven and Alpha Coders** are asked only for wallpapers that are at least as large as your screen, so check the resolution in **Settings**. Their pictures come one by one and not by car.
+- **Supercars.net** often has 1920 or 2560 pixels wide pictures and no larger ones. Those under 1400 are left out, and so are galleries for its paying members. Its motorsport galleries can also show drivers, crowds and details.
+- **Alpha Coders** only answers apps with a key. Make a free account there, [get a personal key](https://api.alphacoders.com/), and enter it in **Settings**. It stays in the `data` folder and is sent to Alpha Coders only. This website was added from its documentation and has not been tried with a real key yet.
+
 ## Choose wallpapers
 
-You first see one photo of each car. A number such as **+5** next to its name says how many more there are.
+You first see one photo of each car or gallery. A number such as **+5** next to its name says how many more there are.
 
 - **Approve or reject it**, and the other photos of that car follow. Rejecting one photo does not mean that you dislike the car.
-- **Skip the car**, and its other photos are never shown, and those that are not loaded yet never will be. It is the fastest way through cars you do not care for, and the easiest on the website. Anything you had approved of that car stays.
-
+- **Skip the car** or gallery, and its other photos are never shown, and those that are not loaded yet never will be. It is the fastest way through cars you do not care for, and the easiest on the website. Anything you had approved of that car stays.
 
 | Key | What it does |
 | --- | --- |
 | `A` | Approve and save |
 | `X` | Reject |
-| `S` | Skip this car: reject the photo and show no others of the same car |
+| `S` | Skip this car or gallery: reject the photo and show no others of it |
 | `Space` | Open or close the full-screen view, which shows one wallpaper at a time |
 | `N` | Reject every photo you did not decide about on this page, and go to the next one |
 | `Shift`+`S` | Skip every car you did not decide about on this page, and go to the next one |
@@ -60,19 +74,21 @@ The full-screen view works like a card file. The wallpaper to decide about is in
 | --- | --- |
 | `↑` | Approve and go to the next one |
 | `↓` | Reject and go to the next one |
+| `→` | Skip the car or gallery and go to the next one |
 | `←` | Go back. This changes nothing by itself: the earlier choice is shown, and stays until you press `↑` or `↓` |
-| `→` | Go forward without deciding |
 
-`A`, `X`, `S`, `U` and `Space` work there too. You never have to wait for the movement to finish, and it carries on past the end of the page. You can also click a thumbnail to go to it. When more photos of a car arrive, they join the row behind the ones you can already see. `N` and `Shift`+`S` only work on the page itself.
+After going back, `→` goes forward again through what you already decided, without changing it. It skips only a wallpaper that you have not decided about, and holding the key down never skips. In **Approved** and **Rejected** it always just goes forward.
+
+`A`, `X`, `U` and `Space` work there too. You never have to wait for the movement to finish, and it carries on past the end of the page. You can also click a thumbnail to go to it. When more photos of a car arrive, they join the row behind the ones you can already see. `S`, `N` and `Shift`+`S` only work on the page itself.
 
 You can also use the mouse.
 
-- **Review** starts with the cars you are already deciding about, and then has the newest first. Pick a brand to see only that one. Brands follow the site's own filing, so a Ferrari tuned by Novitec is under Novitec, and Formula 1 cars are under Formula 1.
+- **Review** starts with the cars you are already deciding about, and then has the newest first. Pick a brand to see only that one. The list is the one of wsupercars, where a Ferrari tuned by Novitec is under Novitec, and Formula 1 cars are under Formula 1. The other websites are searched for the brand's name.
 - The bar at the top shows how far the filters are. They keep 24 wallpapers ready for you, or up to 60 when you decide quickly, and then rest, so the numbers stop going up until you decide about some more.
 - **Probably not** is where the filters put wallpapers. Nothing is thrown away, so look here if you think something is missing.
 - **Approved** and **Rejected** let you change your mind. A skipped car is under **Rejected**: approve or reject its photo there, and the others follow after all. Removing an approved wallpaper also deletes the file that the app saved. The app never changes or deletes files that were in the folder before.
 
-The app saves the version that suits your screen best: sharp enough first, then the least cropped. If you would rather always have the most pixels, tick **Always download the highest resolution available** in Settings. The largest size on the site is 3840 × 2160, and not every wallpaper has it. A size shown in yellow means that even the best version is smaller than your screen, so it will look a little soft. You can change the folder in **Settings**, and choose your screen's resolution there or enter another one. That is greyed out while the highest resolution is always downloaded, because it makes no difference to the download then. The folder is `Car Wallpapers` in your Pictures folder unless you change it. You can also keep it inside the app's own folder. Then it moves along with the app, so point your slideshow at it again after a move.
+The app saves the version that suits your screen best: sharp enough first, then the least cropped. If you would rather always have the most pixels, tick **Always download the highest resolution available** in Settings. The largest size on wsupercars is 3840 × 2160, and not every wallpaper has it. Wallhaven and Alpha Coders have one size of each wallpaper, which can be larger. A size shown in yellow means that even the best version is smaller than your screen, so it will look a little soft. You can change the folder in **Settings**, and choose your screen's resolution there or enter another one. That is greyed out while the highest resolution is always downloaded, because it makes no difference to the download then. The folder is `Car Wallpapers` in your Pictures folder unless you change it. You can also keep it inside the app's own folder. Then it moves along with the app, so point your slideshow at it again after a move.
 
 ## Use the folder as a slideshow
 
@@ -89,11 +105,11 @@ You should never have to decide about the same photo twice. Each new thumbnail i
 
 This was measured on 479 thumbnails. None of the 114,000 pairs of different photos were confused, not even the same car in the same studio with its doors open and closed. Of the copies that were made smaller, cropped, zoomed or brightened, over 99% were recognised. A copy with a solid mark pasted into a corner was recognised in a little over half of the cases, and a very wide crop (21:9) almost never. Those are shown again, because hiding a photo you have never seen would be worse.
 
-Every photo also has an ID that starts with the website it is from, such as `wsupercars:Ferrari/2026-Ferrari-CZ26-001`. So photos from other websites can be added later without mixing them up.
+This also works between websites. Every photo has an ID that starts with the website it is from, such as `wsupercars:Ferrari/2026-Ferrari-CZ26-001`.
 
-## The two filters
+## The filters
 
-Both look only at the small thumbnail that the page shows you anyway. They were checked on 165 wallpapers that had been labelled by eye. Three newer models (Qwen3.5-9B, Gemma 4 12B and Qwen3.8-27B) were tried on the same wallpapers and did worse than the one suggested below.
+They look only at the small thumbnail that the page shows you anyway. The first two work for every website. They were checked on 165 wallpapers from wsupercars that had been labelled by eye. Three newer models (Qwen3.5-9B, Gemma 4 12B and Qwen3.8-27B) were tried on the same wallpapers and did worse than the one suggested below.
 
 | Filter | At the start | Caught | Set aside by mistake |
 | --- | --- | --- | --- |
@@ -102,7 +118,18 @@ Both look only at the small thumbnail that the page shows you anyway. They were 
 
 Some manufacturer pictures are so polished that nobody can tell from a thumbnail whether they are photos. Expect the render filter to guess on those.
 
-### Set up the render filter (optional)
+**Hide art and pictures without a car** is for Wallhaven and Alpha Coders, and uses the same model. It asks two questions about each picture: is a real car the main subject, and is it art or a game picture rather than a photo? It was checked on 375 thumbnails from Wallhaven that had been labelled by eye, 140 of them picked because they are difficult:
+
+| Picture | Set aside |
+| --- | --- |
+| Art and game pictures | 51 of 58 |
+| Toy and model cars | 19 of 21 |
+| Other pictures without a car | 6 of 7 |
+| Photos of cars | 27 of 242, most of which look like renders or game pictures up close |
+
+It is on from the start if you have the model. Without a model you see everything these two websites have under cars, apart from what their own tags give away as art, so you may prefer to untick them.
+
+### Set up the model (optional)
 
 You need about 7 GB of free disk space and a graphics card with about 7 GB of free memory.
 
@@ -110,23 +137,23 @@ You need about 7 GB of free disk space and a graphics card with about 7 GB of fr
 2. Download these two files from [Qwen3-VL-8B-Instruct-GGUF](https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF) into a folder named `model`, next to this file (next to `Car wallpaper picker.exe` in the portable version, and `%LOCALAPPDATA%\Car wallpaper picker\model` if you used the installer):
    - `Qwen3VL-8B-Instruct-Q4_K_M.gguf` (5.0 GB)
    - `mmproj-Qwen3VL-8B-Instruct-F16.gguf` (1.2 GB)
-3. Tick **Hide obvious renders** on the page.
+3. Tick **Hide obvious renders** or **Hide art and pictures without a car** on the page.
 
-The model takes 15 to 30 seconds to start and then checks about 10 wallpapers a second. It leaves the graphics card's memory after 5 minutes without work, and stops when you untick the box or close the app. If you already run a `llama-server` with a vision model on port 8089, the app uses that one instead.
+The model takes 15 to 30 seconds to start and then answers about 5 to 10 questions a second. It leaves the graphics card's memory after 5 minutes without work, and stops when you untick the boxes or close the app. If you already run a `llama-server` with a vision model on port 8089, the app uses that one instead.
 
 To remove the model, delete the `model` folder.
 
-## How it treats wsupercars.com
+## How it treats the websites
 
 - Each thumbnail is downloaded once. The same copy is used for the filters, the page and the full-screen view.
-- It loads one photo of each car first, and the others only if you do not skip the car.
-- It loads 24 to 60 wallpapers ahead of you, depending on how quickly you decide, and then waits. It never goes through the whole site by itself.
-- It makes one request at a time, with a pause after each.
+- It loads one photo of each car or gallery first, and the others only if you do not skip it.
+- It loads 24 to 60 wallpapers ahead of you, depending on how quickly you decide, and then waits. It never goes through a whole website by itself.
+- It makes one request at a time, with a pause after each. Wallhaven and Alpha Coders say how many requests they allow in a minute, and it stays below that.
 - A full-size file is downloaded only when you approve a wallpaper.
-- It follows the site's `robots.txt`, takes a break when the site asks for one, and stops for an hour if the site refuses a request.
-- The site does not allow its content to be used for training AI. The model here is used as it is, and nothing is trained on the pictures or on your choices.
+- It follows each website's `robots.txt`, takes a break when a website asks for one, and leaves it alone for an hour if it refuses a request. The other websites carry on.
+- Some of the websites do not allow their content to be used for training AI. The model here is used as it is, and nothing is trained on the pictures or on your choices.
 
-The wallpapers are free for personal use only, so please do not publish the ones you save.
+The pictures belong to their makers. Keep the ones you save for your own desktop, and do not publish them.
 
 ## Your data
 
@@ -140,7 +167,7 @@ The `data` folder (beside the app, or `%LOCALAPPDATA%\Car wallpaper picker\data`
 .venv\Scripts\python -m unittest
 ```
 
-The tests need Python 3.11 or newer. They use a stand-in for the website and never contact the real one.
+The tests need Python 3.11 or newer. They use stand-ins for the websites and never contact the real ones.
 
 `tests/check_portable.ps1` and `tests/check_installer.ps1` check the finished packages on Windows: they open, move, update and remove the app. See the top of each file.
 
@@ -158,4 +185,4 @@ To make them on your own computer instead, run `python -m pip install -r require
 
 The window is made with [pywebview](https://pywebview.flowrl.com) (BSD license).
 
-The idea of reading the site through its own listing comes from [wsupercars-downloader](https://github.com/AlexFigas/wsupercars-downloader) by AlexFigas (MIT license).
+The idea of reading wsupercars through its own listing comes from [wsupercars-downloader](https://github.com/AlexFigas/wsupercars-downloader) by AlexFigas (MIT license).

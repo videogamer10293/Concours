@@ -1,4 +1,4 @@
-"""A stand-in for wsupercars.com, so the tests never touch the real site."""
+"""Stand-ins for the websites, so the tests never touch the real ones."""
 
 import io
 import json
@@ -125,3 +125,61 @@ def box(thumbs, pictures, c, n, sizes):
         f'&#038;pic={BASE}/{pictures}/Brand/{c["id"]}-{n}-{size.split("x")[1]}.jpg">{size}</a></li>' for size in sizes)
     return (f'<div class="wallpaper-box ext"><div class="thumb"><img src="{BASE}/{thumbs}/Brand/{c["id"]}-{n}.jpg" width="390">'
             f'<a class="car-link" href="{BASE}/wallpapers/x/"></a></div><ul>{links}</ul></div>')
+
+
+class FakeAnswers:
+    """Answers the requests of the other websites. `pages` is what a subclass makes its answers from, newest first."""
+
+    def __init__(self, photos=()):
+        self.headers = {}
+        self.photos = list(photos)  # (number, date)
+        self.asked = []             # (address, parameters)
+        self.status = 200
+        self.down = False
+
+    def get(self, url, params=None, timeout=None):
+        self.asked.append((url, params or {}))
+        if self.down:
+            raise requests.ConnectionError(f"could not reach {url} with {params}")
+        reply = requests.Response()
+        reply.url, reply.status_code = url, self.status
+        if url.endswith("/robots.txt"):
+            reply.status_code, reply._content = 200, b"User-agent: *\nAllow: /\n"
+        elif url.endswith((".jpg", ".webp")):
+            reply._content = photo(url.rsplit("/", 1)[1].split(".")[0], type(self).__name__)
+        else:
+            reply._content = json.dumps(self.answer(url, params)).encode()
+        return reply
+
+    def lists(self):
+        return [params for _, params in self.asked if params]
+
+    def pictures(self):
+        return [url for url, _ in self.asked if url.endswith((".jpg", ".webp"))]
+
+
+class FakeWallhaven(FakeAnswers):
+    def answer(self, url, params):
+        start = 24 * (params["page"] - 1)
+        return {"meta": {"last_page": max(1, -(-len(self.photos) // 24))}, "data": [{
+            "id": number, "url": f"https://wallhaven.cc/w/{number}", "created_at": date.replace("T", " "),
+            "resolution": "3840x2160", "file_type": "image/jpeg", "path": f"https://w.wallhaven.cc/full/xx/wallhaven-{number}.jpg",
+            "thumbs": {"large": f"https://th.wallhaven.cc/lg/xx/{number}.jpg"}} for number, date in self.photos[start:start + 24]]}
+
+
+class FakeAlphaCoders(FakeAnswers):
+    def answer(self, url, params):
+        if params["auth"] != "right-key":
+            return {"error": "invalid_auth", "success": False}
+        start = 30 * (params["page"] - 1)
+        return {"success": True, "page": params["page"], "contents": [{
+            "content_id": number, "created": date.replace("T", " "), "name": f"Photo {number}", "file_type": "jpg",
+            "width": 3000, "height": 2000, "src": f"https://images8.alphacoders.com/1/{number}.jpg",
+            "thumb": f"https://images8.alphacoders.com/1/thumb-350-{number}.webp",
+            "url_page": f"https://wall.alphacoders.com/big.php?i={number}"} for number, date in self.photos[start:start + 30]]}
+
+
+def gallery_picture(name, width=2560, height=1440, versions=(300, 770, 1536)):
+    base = f"https://www.supercars.net/blog/wp-content/uploads/2026/10/{name}"
+    versions = "".join(f", {base}-{wide}x{round(wide * height / width)}.jpg {wide}w" for wide in versions)
+    return f'<img decoding="async" width="{width}" height="{height}" src="{base}-scaled.jpg" srcset="{base}-scaled.jpg {width}w{versions}">'
