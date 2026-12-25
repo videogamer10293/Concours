@@ -60,6 +60,18 @@ class TheLocalServer(unittest.TestCase):
         folder = opened.call_args[0][0]
         self.assertEqual((folder.name, folder.is_dir()), ("saved", True))
 
+    def test_serves_the_picture_that_would_be_downloaded(self):
+        (card,) = self.get("/api/cards?view=review&limit=5").json()
+        self.assertEqual(self.post("/api/full", {"id": card["id"]}).json(), {"size": card["size"]})
+        reply = self.get(f"/full/{card['id']}")
+        self.assertEqual((reply.status_code, reply.headers["Content-Type"]), (200, "image/jpeg"))
+        for wrong in (999, "1", None, True):
+            self.assertEqual(self.post("/api/full", {"id": wrong}).status_code, 400, wrong)
+        self.server.picker.sites["wsupercars"].recent.clear()
+        self.server.picker.sites["wsupercars"].session.broken["/wallpapers-regular/"] = 503
+        reply = self.post("/api/full", {"id": card["id"]})
+        self.assertEqual((reply.status_code, "asked for a break" in reply.json()["error"]), (400, True))
+
     def test_full_screen_is_only_there_with_a_window(self):
         self.assertFalse(self.get("/api/state").json()["window"])
         self.assertEqual(self.post("/api/full-screen", {}).status_code, 404)

@@ -237,14 +237,36 @@ dialog::backdrop { background: rgb(0 0 0 / 0.65); }
 .turning img { display: block; width: 100%; height: 100%; object-fit: cover; transition: opacity 0.18s; }
 .turning .tag { top: 10px; left: 10px; padding: 4px 14px; font-size: 18px; }
 .turning:not([data-place="0"]) .tag { padding: 6px 18px; font-size: 26px; } /* these are shown at half this size */
+.resolution {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  padding: 2px 9px;
+  border-radius: 6px;
+  background: rgb(0 0 0 / 0.55);
+  color: rgb(255 255 255 / 0.9);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.resolution.small { color: var(--mark); }
+.turning:not([data-place="0"]) .resolution { font-size: 24px; }
 .turning[data-decision="approved"]:not([data-place="0"]) { border-color: var(--approve); }
 .turning:is([data-decision="rejected"], [data-decision="skipped"]):not([data-place="0"]) img { opacity: 0.35; }
 .turning[data-decision="approved"] .tag { color: var(--approve); }
 .turning:is([data-decision="rejected"], [data-decision="skipped"]) .tag { color: var(--reject); }
 .turning.gone { opacity: 0 !important; }
 @media (prefers-reduced-motion: reduce) { .turning, .turning img { transition: none; } }
+
+/* The picture that would be downloaded, over the whole screen. The bar shows when the mouse is there. */
+#full { position: absolute; inset: 0; z-index: 1; background: #000; cursor: zoom-out; }
+#full img { display: block; width: 100%; height: 100%; object-fit: contain; }
+#full-status { position: absolute; top: 16px; right: 16px; padding: 4px 12px; border-radius: 6px; background: rgb(0 0 0 / 0.65); }
+#full-status:empty { display: none; }
+#preview.full .preview-bar { position: absolute; z-index: 2; inset: auto 0 0; opacity: 0; transition: opacity 0.2s; }
+#preview.full .preview-bar:is(:hover, :focus-within) { opacity: 1; }
+
 .preview-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 20px; background: var(--panel); }
-#preview-title { margin-right: auto; }
+#preview-title { flex: 1 1 240px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 1150px) { .preview-bar .if-room { display: none; } }
 @media (max-width: 950px) { .preview-bar .keys { display: none; } }
 

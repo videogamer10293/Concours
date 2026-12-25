@@ -145,6 +145,7 @@ async function send(decisions) {
 
 async function decideCurrent(decision) {
   if (!cards.length) return;
+  closeFull();
   const card = cards[current];
   if (decision === "skipped" && card.data.decision === "approved") {
     return say(`You approved this one. To skip the rest of the ${card.data.group}, skip the next photo of it.`);
@@ -237,10 +238,7 @@ function addCard(data, index = cards.length) {
   link.textContent = data.title;
   link.href = data.link;
   link.title = `Open this ${data.group} on ${data.site}`;
-  const size = node.querySelector(".size");
-  size.textContent = data.size.replace("x", " × ");
-  size.classList.toggle("small", data.small);
-  if (data.small) size.title = "Even the best version is smaller than your screen, so it will look a little soft.";
+  paintSize(node.querySelector(".size"), data);
   const image = node.querySelector("img");
   image.src = `/thumb/${data.id}`;
   image.addEventListener("click", () => { here(); openPreview(); });
@@ -253,6 +251,13 @@ function addCard(data, index = cards.length) {
     if (focusFirst) node.focus({ preventScroll: true });
     focusFirst = false;
   }
+}
+
+/** The size of the version that would be downloaded. */
+function paintSize(node, { size, small }) {
+  node.textContent = size.replace("x", " × ");
+  node.classList.toggle("small", small);
+  node.title = small ? "Even the best version is smaller than your screen, so it will look a little soft." : "";
 }
 
 const isSaving = ({ data }) => data.decision === "approved" && !data.saved && !data.problem;
@@ -459,6 +464,7 @@ function say(text) {
 
 function moveTo(index) {
   if (index < 0 || index >= cards.length) return;
+  closeFull();
   cards[current]?.node.classList.remove("current");
   current = index;
   const { node } = cards[current];
@@ -487,6 +493,7 @@ let turnedTo = 0; // the card that was in the middle last
 function openPreview() {
   if (!cards.length) return;
   $("preview").showModal();
+  paintKeys();
   turning.clear();
   $("roll").replaceChildren();
   turnedTo = current;
@@ -532,12 +539,13 @@ function paintRoll() {
     node.dataset.place = where;
     node.dataset.decision = one.data.decision;
     node.querySelector(".tag").textContent = outcome(one);
+    paintSize(node.querySelector(".resolution"), one.data);
   }
   turnedTo = current;
   const text = [card.data.title, card.data.size.replace("x", " × "), outcome(card) || "Not decided",
     inPages() && card.data.others ? `${card.data.others} more of this ${card.data.group}` : "",
     websites(view).length > 1 ? card.data.site : ""].filter(Boolean).join(" · ");
-  if ($("preview-title").textContent !== text) $("preview-title").textContent = text;
+  if ($("preview-title").textContent !== text) $("preview-title").textContent = $("preview-title").title = text;
   $("preview-skip-text").textContent = canSkip() ? (card.data.group === "photo" ? "Skip" : `Skip ${card.data.group}`) : "Forward";
 }
 
@@ -550,7 +558,59 @@ function skipOrForward() {
   return say("That was the last one that is ready.");
 }
 
-$("preview").addEventListener("close", () => cards[current]?.node.focus());
+// Space shows the picture that would be downloaded, until the user decides about it or goes back with Space or Escape.
+let fullOf = null; // the wallpaper that is shown like this
+
+async function openFull() {
+  const { data } = cards[current];
+  if (fullOf === data.id) return closeFull();
+  fullOf = data.id;
+  $("full").hidden = false;
+  $("preview").classList.add("full", "loading");
+  $("full-picture").src = `/thumb/${data.id}`; // until the real one is there
+  $("full-status").textContent = `Loading ${data.size.replace("x", " × ")}…`;
+  paintKeys();
+  try {
+    const { size } = await ask("/api/full", { id: data.id });
+    const picture = new Image();
+    picture.src = `/full/${data.id}`;
+    await picture.decode();
+    if (fullOf !== data.id) return; // the user went on
+    $("full-picture").src = picture.src;
+    $("full-status").textContent = size.replace("x", " × ");
+    $("preview").classList.remove("loading");
+  } catch (error) {
+    if (fullOf !== data.id) return;
+    closeFull();
+    throw error;
+  }
+}
+
+function closeFull() {
+  if (fullOf === null) return;
+  fullOf = null;
+  $("full").hidden = true;
+  $("full-picture").removeAttribute("src");
+  $("preview").classList.remove("full", "loading");
+  paintKeys();
+  $("roll").focus();
+}
+
+function paintKeys() {
+  $("space-hint").hidden = fullOf !== null;
+  $("escape-does").textContent = fullOf === null ? "Close" : "Back";
+}
+
+const goBack = () => (fullOf === null ? $("preview").close() : closeFull());
+$("full").addEventListener("click", closeFull);
+$("preview").addEventListener("cancel", (event) => { // Escape, if it did not come as a key
+  event.preventDefault();
+  goBack();
+});
+$("preview").addEventListener("close", () => {
+  closeFull();
+  cards[current]?.node.focus();
+});
 
 // ---------- The AI model ----------
 
@@ -788,7 +848,7 @@ $("end-button").addEventListener("click", () => act(async () => {
 $("preview-approve").addEventListener("click", () => act(() => decideCurrent("approved")));
 $("preview-reject").addEventListener("click", () => act(() => decideCurrent("rejected")));
 $("preview-skip").addEventListener("click", () => act(skipOrForward));
-$("preview-close").addEventListener("click", () => $("preview").close());
+$("preview-close").addEventListener("click", goBack);
 
 const keys = {
   a: () => decideCurrent("approved"),
@@ -797,7 +857,7 @@ const keys = {
   "shift s": skipOthers,
   u: undo,
   n: nextPage,
-  " ": () => ($("preview").open ? $("preview").close() : openPreview()),
+  " ": openPreview,
   Enter: () => $("preview").open || openPreview(),
   F11: () => ask("/api/full-screen", {}),
   ArrowLeft: () => moveTo(current - 1),
@@ -810,6 +870,8 @@ const previewKeys = {
   n: undefined, // these two would decide about wallpapers that are not on the screen
   "shift s": undefined,
   s: undefined, // → does this here
+  " ": openFull,
+  Escape: goBack,
   ArrowUp: keys.a,
   ArrowDown: keys.x,
   ArrowLeft: () => (current ? moveTo(current - 1) : say("This is the first one.")),

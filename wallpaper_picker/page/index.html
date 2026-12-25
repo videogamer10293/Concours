@@ -125,23 +125,28 @@
     <div class="turning">
       <img alt="" decoding="sync" draggable="false">
       <span class="tag"></span>
+      <span class="resolution"></span>
     </div>
   </template>
 
   <dialog id="preview" aria-label="One wallpaper at a time">
     <div id="roll" tabindex="-1"></div>
+    <div id="full" hidden>
+      <img id="full-picture" alt="" draggable="false">
+      <p id="full-status" role="status"></p>
+    </div>
     <div class="preview-bar">
       <p id="preview-title" role="status"></p>
       <p class="keys">
         <span><kbd>←</kbd> back</span>
         <span class="if-room"><kbd>U</kbd> undo</span>
-        <span class="if-room"><kbd>Space</kbd> close</span>
+        <span id="space-hint"><kbd>Space</kbd> full size</span>
         <span class="for-window" hidden><kbd>F11</kbd> full screen</span>
       </p>
       <button type="button" id="preview-approve" class="approve"><kbd>↑</kbd> Approve</button>
       <button type="button" id="preview-reject" class="reject"><kbd>↓</kbd> Reject</button>
       <button type="button" id="preview-skip"><kbd>→</kbd> <span id="preview-skip-text"></span></button>
-      <button type="button" id="preview-close">Close</button>
+      <button type="button" id="preview-close"><kbd>Esc</kbd> <span id="escape-does"></span></button>
     </div>
   </dialog>
 

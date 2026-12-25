@@ -196,6 +196,22 @@ class Picker:
     def thumbnail(self, wallpaper: int) -> bytes:
         return self._thumbnail_file(wallpaper).read_bytes()
 
+    def full_picture(self, wallpaper: int) -> tuple[str, bytes]:
+        """The picture that approving would save, and its size, or the file that was saved. Approving it then does not download
+        it again, because the website keeps the last few."""
+        w = self.library.wallpaper(wallpaper)
+        if not w:
+            raise NotFound("The app does not know this wallpaper.")
+        self.carry_on()
+        if w["file"]:
+            try:
+                data = self._find(w["file"]).read_bytes()
+                return _saved_size(w) or next(iter(w["sizes"])), data
+            except OSError:  # the user moved or deleted it
+                pass
+        size, _, data = self._best_picture(self.sites[w["photo"].partition(":")[0]], w)
+        return size, data
+
     def decide(self, decisions: dict[int, str]) -> list[str]:
         """Record decisions and delete files that are no longer approved. Returns messages about files that stay."""
         messages = []
@@ -486,28 +502,35 @@ class Picker:
         wallpaper = self.library.next_to_save([site.name for site in self.sites.values() if not site.rest_left()])
         return bool(wallpaper) and self._try(self.sites[wallpaper["site"]], self._save, wallpaper)
 
-    def _save(self, site: Site, wallpaper: dict) -> bool:
+    def _best_picture(self, site: Site, wallpaper: dict) -> tuple[str, str, bytes]:
+        """The size, address and contents of the best version that the website really has."""
         for size in best_first(wallpaper["sizes"], self.screen, self.library.settings()["highest"]):
             address = wallpaper["sizes"][size]
             try:
                 data = site.picture(address)
             except NotFound:
                 continue
-            except SiteError as error:
-                if self._failed_too_often(wallpaper["id"]):
-                    self.library.not_saved(wallpaper["id"], str(error))
-                raise
-            if not _open(data):
-                continue
-            try:
-                file, was_there = _write(self.folder, _file_name(address), data)
-            except OSError as error:
-                self.library.not_saved(wallpaper["id"], f"Could not write to {self.folder}: {error.strerror}.")
-                return True
-            if not self.library.saved(wallpaper["id"], self._remember(file), was_there) and not was_there:
-                file.unlink()
+            if _open(data):
+                return size, address, data
+        raise NotFound(f"{site.title} no longer has this wallpaper.")
+
+    def _save(self, site: Site, wallpaper: dict) -> bool:
+        try:
+            _, address, data = self._best_picture(site, wallpaper)
+        except NotFound as error:
+            self.library.not_saved(wallpaper["id"], str(error))
             return True
-        self.library.not_saved(wallpaper["id"], f"{site.title} no longer has this wallpaper.")
+        except SiteError as error:
+            if self._failed_too_often(wallpaper["id"]):
+                self.library.not_saved(wallpaper["id"], str(error))
+            raise
+        try:
+            file, was_there = _write(self.folder, _file_name(address), data)
+        except OSError as error:
+            self.library.not_saved(wallpaper["id"], f"Could not write to {self.folder}: {error.strerror}.")
+            return True
+        if not self.library.saved(wallpaper["id"], self._remember(file), was_there) and not was_there:
+            file.unlink()
         return True
 
     def _failed_too_often(self, wallpaper: int) -> bool:

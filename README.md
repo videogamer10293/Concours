@@ -61,7 +61,7 @@ You first see one photo of each car or gallery. A number such as **+5** next to 
 | `A` | Approve and save |
 | `X` | Reject |
 | `S` | Skip this car or gallery: reject the photo and show no others of it |
-| `Space` | Open or close the full-screen view, which shows one wallpaper at a time |
+| `Space` | Open the full-screen view, which shows one wallpaper at a time |
 | `N` | Reject every photo you did not decide about on this page, and go to the next one |
 | `Shift`+`S` | Skip every car you did not decide about on this page, and go to the next one |
 | `U` | Undo, as many times as you like until you close the page |
@@ -76,10 +76,12 @@ The full-screen view works like a card file. The wallpaper to decide about is in
 | `↓` | Reject and go to the next one |
 | `→` | Skip the car or gallery and go to the next one |
 | `←` | Go back. This changes nothing by itself: the earlier choice is shown, and stays until you press `↑` or `↓` |
+| `Space` | Show the picture that would be downloaded, as large as the screen allows, until you decide about it. `Space` or `Esc` goes back without deciding |
+| `Esc` | Close the full-screen view |
 
 After going back, `→` goes forward again through what you already decided, without changing it. It skips only a wallpaper that you have not decided about, and holding the key down never skips. In **Approved** and **Rejected** it always just goes forward.
 
-`A`, `X`, `U` and `Space` work there too. You never have to wait for the movement to finish, and it carries on past the end of the page. You can also click a thumbnail to go to it. When more photos of a car arrive, they join the row behind the ones you can already see. `S`, `N` and `Shift`+`S` only work on the page itself.
+`A`, `X` and `U` work there too. You never have to wait for the movement to finish, and it carries on past the end of the page. You can also click a thumbnail to go to it. The size in the corner of a thumbnail is that of the picture that would be downloaded, and it is yellow if that is smaller than your screen. When more photos of a car arrive, they join the row behind the ones you can already see. `S`, `N` and `Shift`+`S` only work on the page itself.
 
 You can also use the mouse.
 
@@ -157,11 +159,11 @@ The model takes up to 30 seconds to start and then answers about 5 to 15 questio
 
 ## How it treats the websites
 
-- Each thumbnail is downloaded once. The same copy is used for the filters, the page and the full-screen view.
+- Each thumbnail is downloaded once. The same copy is used for the filters, the page and the cards of the full-screen view.
 - It loads one photo of each car or gallery first, and the others only if you do not skip it.
 - It loads 24 to 60 wallpapers ahead of you, depending on how quickly you decide, and then waits. It never goes through a whole website by itself.
 - It makes one request at a time, with a pause after each. Wallhaven and Alpha Coders say how many requests they allow in a minute, and it stays below that.
-- A full-size file is downloaded only when you approve a wallpaper.
+- A full-size file is downloaded only when you approve a wallpaper, or press `Space` to look at it. If you do both, it is downloaded once.
 - It follows each website's `robots.txt`, takes a break when a website asks for one, and leaves it alone for an hour if it refuses a request. The other websites carry on.
 - Some of the websites do not allow their content to be used for training AI. The model here is used as it is, and nothing is trained on the pictures or on your choices.
 

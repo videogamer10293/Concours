@@ -12,6 +12,7 @@ from wallpaper_picker import picker as picker_module
 from wallpaper_picker.filters import is_very_white
 from wallpaper_picker.picker import AHEAD, BATCH, Picker
 from wallpaper_picker.model import ModelError
+from wallpaper_picker.site import SiteError
 from wallpaper_picker.wsupercars import WSupercars
 
 
@@ -348,6 +349,31 @@ class SavingWallpapers(PickerTest):
             self.work()
         self.assertEqual(self.files(), ["1-0-2160.jpg"])
         self.assertEqual(self.session.count("/wallpapers-regular/"), 1)
+
+    def test_the_full_picture_is_the_one_that_is_saved_and_is_downloaded_once(self):
+        self.make(car(1, "2026-01-01T00:00:00"))
+        self.work()
+        (card,) = self.review()
+        size, data = self.picker.full_picture(card["id"])
+        self.assertEqual((size, self.files()), (card["size"], []), "looking at it saves nothing")
+        self.picker.decide({card["id"]: "approved"})
+        self.work()
+        self.assertEqual([file.read_bytes() for file in self.folder.iterdir()], [data])
+        self.assertEqual(self.session.count("/wallpapers-regular/"), 1)
+        self.site.recent.clear()
+        self.assertEqual(self.picker.full_picture(card["id"]), (size, data), "from now on it comes from the folder")
+        self.assertEqual(self.session.count("/wallpapers-regular/"), 1)
+
+    def test_the_full_picture_is_the_next_best_one_if_the_best_is_missing(self):
+        self.make(car(1, "2026-01-01T00:00:00"))
+        self.work()
+        (card,) = self.review()
+        self.session.broken[f"-{card['size'].split('x')[1]}.jpg"] = 404
+        self.assertNotEqual(self.picker.full_picture(card["id"])[0], card["size"])
+        self.session.broken["/wallpapers-regular/"] = 404
+        self.site.recent.clear()
+        with self.assertRaisesRegex(SiteError, "no longer has this wallpaper"):
+            self.picker.full_picture(card["id"])
 
     def test_can_always_take_the_highest_resolution(self):
         self.make(car(1, "2026-01-01T00:00:00", sizes=["1920x1080", "2560x1600", "3000x2000"]))

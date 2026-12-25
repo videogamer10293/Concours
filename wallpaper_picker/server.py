@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from .picker import DECISIONS, VIEWS, Picker
+from .site import SiteError
 
 NAME = "wallpaper-picker"
 PAGE = Path(__file__).parent / "page"
@@ -69,8 +70,9 @@ class Handler(BaseHTTPRequestHandler):
                 picker.carry_on()  # opening the page is a sign that someone is there
             self._send(200, *FILES[url.path])
         elif picture := re.fullmatch(r"/thumb/(\d{1,12})", url.path):
-            data = picker.thumbnail(int(picture[1]))
-            self._send(200, data, "image/webp" if data[8:12] == b"WEBP" else "image/png" if data.startswith(b"\x89PNG") else "image/jpeg")
+            self._picture(picker.thumbnail(int(picture[1])))
+        elif picture := re.fullmatch(r"/full/(\d{1,12})", url.path):
+            self._picture(self._full(int(picture[1]))[1])
         elif url.path == "/api/state":
             self._json(self._state())
         elif url.path == "/api/cards":
@@ -103,6 +105,10 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as error:
                 raise BadRequest(str(error)) from error
             self._json(self._state())
+        elif self.path == "/api/full":  # get it from the website, so that the page can show it at once or say what is wrong
+            if type(body.get("id")) is not int:
+                raise BadRequest("Unknown wallpaper.")
+            self._json({"size": self._full(body["id"])[0]})
         elif self.path == "/api/carry-on":
             picker.carry_on()
             self._json({})
@@ -118,6 +124,15 @@ class Handler(BaseHTTPRequestHandler):
             self._json({})
         else:
             raise FileNotFoundError
+
+    def _full(self, wallpaper: int) -> tuple[str, bytes]:
+        try:
+            return self.server.picker.full_picture(wallpaper)
+        except SiteError as error:
+            raise BadRequest(str(error)) from error
+
+    def _picture(self, data: bytes) -> None:
+        self._send(200, data, "image/webp" if data[8:12] == b"WEBP" else "image/png" if data.startswith(b"\x89PNG") else "image/jpeg")
 
     def _state(self) -> dict:
         return self.server.picker.state() | {"window": self.server.full_screen is not None}
