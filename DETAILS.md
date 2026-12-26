@@ -1,0 +1,97 @@
+# Details
+
+How well the filters work, what the AI model is, and how to run Concours without the packages. To just use the app, the [README](README.md) is enough.
+
+## How well the filters work
+
+The filters look only at the small preview that the page shows anyway.
+
+### White backgrounds and renders
+
+Checked on 165 wallpapers from wsupercars that had been labelled by eye.
+
+| Filter | Needs the model | Caught | Set aside by mistake |
+| --- | --- | --- | --- |
+| Very white backgrounds | No | 14 of 16 | 1 of 149 others |
+| Obvious renders | Yes | 14 of 15 | 3 of 114 clear photos |
+
+Some manufacturer pictures are so polished that nobody can tell from a preview whether they are photos. The render filter guesses on those, and they are not in the table.
+
+### Art and pictures without a car
+
+This filter is for Wallhaven and Alpha Coders. The model answers two questions about each picture: is a real car the main subject, and is it art or a game picture rather than a photo? Checked on 375 previews from Wallhaven that had been labelled by eye, 140 of them picked because they are difficult.
+
+| Picture | Set aside |
+| --- | --- |
+| Art and game pictures | 51 of 58 |
+| Toy and model cars | 19 of 21 |
+| Other pictures without a car | 6 of 7 |
+| Photos of cars | 27 of 242, most of which look like renders or game pictures up close |
+
+### Your own filters
+
+A filter for what a picture shows works best with something that is plain to see. In a trial, `the inside of a car` and `the car from behind` found mostly the right pictures, but `a race car` also caught ordinary sports cars.
+
+In a filter for titles, commas separate several words, and only whole words count. Pictures from Wallhaven only have a number as their title.
+
+### Recognising the same photo
+
+Each new preview is compared with all earlier ones and with the pictures in your folders, on your computer. This was checked on 479 previews:
+
+- None of the 114,000 pairs of different photos were confused, not even the same car in the same studio with its doors open and closed.
+- Over 99% of copies that were made smaller, cropped, zoomed or brightened were recognised.
+- Copies with a solid mark pasted into a corner were recognised in a little over half of the cases, and very wide crops (21:9) almost never. Those are shown again, because hiding a photo you have never seen would be worse.
+
+In your own folders, pictures less than 800 pixels wide are left out, and so are files that are only in the cloud, such as in OneDrive.
+
+## The AI model
+
+| What | From | License |
+| --- | --- | --- |
+| [Qwen3-VL-8B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct-GGUF), the model | Hugging Face | Apache 2.0 |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp), the program that runs it | GitHub | MIT |
+
+The app downloads only the exact files it was tried with, and compares their SHA-256 checksums. Qwen3.5-9B, Gemma 4 12B and Qwen3.8-27B were tried on the same 165 wallpapers and did worse.
+
+**Speed.** The model takes up to 30 seconds to start, and then answers about 5 to 15 questions a second on a graphics card. Without one, it took 5 minutes to set up and 20 seconds for each question on one of GitHub's machines.
+
+**Memory.** It leaves the graphics card's memory after 5 minutes without work, and stops when no filter needs it or you close the app.
+
+**Faster on NVIDIA cards.** The CUDA version of llama.cpp is about twice as fast: 13 instead of 6 pictures a second on an RTX 5070 Ti, with the same verdict for 118 of 120 pictures. Unpack it from [its releases](https://github.com/ggml-org/llama.cpp/releases), with the matching `cudart` file, into a folder named `llama.cpp` in the `model` folder. That folder is beside `Concours.exe`, or in `%LOCALAPPDATA%\Concours` if you used the installer.
+
+**Your own server.** If a `llama-server` with a vision model already runs on port 8089, the app uses that one.
+
+## How it loads from the websites
+
+- It makes one request at a time to each website, with a pause after each, and stays below the limits that Wallhaven and Alpha Coders state.
+- It loads one preview of each car or gallery first, each only once, and the others only if you do not skip it.
+- It keeps 24 to 60 wallpapers ready, depending on how quickly you decide, and then waits.
+- It downloads a full picture only when you approve it or press `Space` to look at it, and only once if you do both.
+- It follows each website's `robots.txt`, takes a break when a website asks for one, and leaves it alone for an hour if it refuses a request.
+- A website that is not ticked in **Review** is not contacted, except to save a wallpaper that you approved.
+
+Wallhaven and Alpha Coders are asked only for wallpapers at least as large as your screen. Supercars.net often has pictures 1920 or 2560 pixels wide and no larger ones. Those under 1400 are left out, and so are galleries for its paying members.
+
+## Files in the data folder
+
+`library.db` holds your choices and settings, `thumbs` the previews, and `app.log` any errors. When a new version changes how the library is stored, it first keeps a copy named `library-before-upgrade.db`.
+
+## Run it without the packages
+
+You need [Python](https://www.python.org/downloads/) 3.9 or newer and a copy of this project.
+
+**Windows:** double-click `start.bat`. The first start takes about a minute and adds a **Concours** shortcut to the folder, which opens the app without a terminal from then on. If you move the folder, run `start.bat` once more. `.\start.bat --browser` uses your browser instead of the app's own window, and `.\start.bat --help` lists the other options.
+
+**macOS and Linux:** this should work, but has not been tested.
+
+```
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python -m wallpaper_picker
+```
+
+If no window can be opened, the app uses your browser. For the AI model, install llama.cpp yourself first (`brew install llama.cpp`), and the app downloads the model.
+
+**Tests:** `.venv\Scripts\python -m unittest`, with Python 3.11 or newer. They use stand-ins for the websites and never contact the real ones. The scripts `tests/check_*.ps1` try the finished packages, and the top of each says how.
+
+The window is made with [pywebview](https://pywebview.flowrl.com) (BSD license).
