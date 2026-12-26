@@ -55,7 +55,7 @@ if (WebView2Version) {
     Check "adds WebView2 when it is missing: $(WebView2Version)" (WebView2Version)
 }
 Check "opens as version $($state.version)" ($state.version -eq $version)
-Check "its window shows the page, which reports a screen of $($state.settings.screen -join ' x ')" $state.settings.screen
+Check "its window shows the page, which is on a screen of $($state.screen.page -join ' x ')" $state.screen.page
 Check "keeps its data in its own folder" (Test-Path "$first\$name\data\library.db")
 Check "and nowhere else" ((Test-Path $apart) -eq $wasThere)
 Set-Folder $state.own_folder

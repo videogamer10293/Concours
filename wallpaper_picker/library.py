@@ -18,7 +18,9 @@ ALL_BRANDS = 0
 DEFAULTS = {"brands": [],             # to show only these. Empty: all
             "hidden_brands": [],      # never to show
             "folder": None, "existing": None,  # a folder with wallpapers that the user already has, besides the one for approved ones
-            "screen": None, "hide_white": True, "hide_renders": False,
+            "screen": None,           # the resolution that the user chose. None: that of the largest screen,
+            "largest_screen": None,   # which was this one when the app last looked
+            "hide_white": True, "hide_renders": False,
             "highest": False,
             "only_photos": None,      # for websites that also have art. None: not until there is a model
             "without": {},            # websites that the user does not want to see, for each list

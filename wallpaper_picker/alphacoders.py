@@ -31,7 +31,7 @@ class AlphaCoders(Site):
         if settings["alphacoders_key"] != self.key:
             self.key = settings["alphacoders_key"]
             self.rest_until, self.trouble = 0.0, None  # the old key may have been the trouble
-        self.smallest = settings["screen"] or (1920, 1080)
+        self.smallest = settings["screen"]
 
     def page(self, brand, number):
         width, height = self.smallest

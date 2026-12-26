@@ -13,6 +13,7 @@ let round = 0;       // goes up when the page is emptied, so late answers can be
 let updating = false;
 let focusFirst = false;
 let changes = 0;     // goes up with every decision, so lists fetched before it can be ignored
+let screenTold = false;
 let sending = Promise.resolve(); // decisions reach the app in the order they were made
 const undoable = []; // earlier decisions, newest last: [{id: decision, ...}, ...]
 const LOOK_AHEAD = 10; // wallpapers to have ready after the one that is open in the full-screen view
@@ -42,7 +43,7 @@ async function update() {
   const thisRound = round;
   try {
     app = await ask("/api/state");
-    if (!app.settings.screen) await setScreen();
+    if (!screenTold || !app.screen.page) await tellScreen();
     if (view === "statistics" && !statistics) statistics = await ask("/api/statistics");
     if (!inList()) return paint();
     let wanted = inPages() ? app.batch : listed;
@@ -86,10 +87,10 @@ function afterWhatIsInSight() {
   return next < 0 ? cards.length : next;
 }
 
-const thisScreen = () => [screen.width, screen.height].map((side) => Math.round(side * devicePixelRatio));
-
-async function setScreen() {
-  app = await ask("/api/settings", { screen: thisScreen() });
+/** The app looks at all screens itself. Where it cannot, it uses the one that the page is on. */
+async function tellScreen() {
+  app = await ask("/api/screen", { size: [screen.width, screen.height].map((side) => Math.round(side * devicePixelRatio)) });
+  screenTold = true;
 }
 
 /** `path`: filters or model. */
@@ -310,7 +311,7 @@ function paintWebsites() {
       box.blur(); // so that Space opens the full-screen view again
       if (!usable) {
         box.checked = false;
-        return openSettings("alphacoders-key");
+        return act(() => openSettings("alphacoders-key"));
       }
       const off = [...$("websites").querySelectorAll("input:not(:checked)")].map(({ dataset }) => dataset.name);
       const asBefore = ({ name: one, ready }) => ready || !inPages() ? off.includes(one) : app.without[view].includes(one);
@@ -361,11 +362,9 @@ function paint() {
   }[model.state];
   $("folder").textContent = settings.folder;
   $("retry").hidden = !counts.failed;
-  if (settings.screen) {
-    $("for-screen").textContent = settings.highest ? ", in the highest resolution available"
-      : `, in the best size for a ${settings.screen.join(" × ")} screen`;
-    document.documentElement.style.setProperty("--shape", settings.screen[0] / settings.screen[1]);
-  }
+  $("for-screen").textContent = settings.highest ? ", in the highest resolution available"
+    : `, in the best size for a ${settings.screen.join(" × ")} screen`;
+  document.documentElement.style.setProperty("--shape", settings.screen[0] / settings.screen[1]);
   showTrouble(app.trouble || (counts.failed && view !== "approved"
     ? `${counts.failed} approved ${counts.failed === 1 ? "wallpaper" : "wallpapers"} could not be saved. See Approved.` : ""));
 
@@ -873,19 +872,21 @@ $("filter-form").addEventListener("submit", async (event) => {
 
 // ---------- Settings ----------
 
-$("open-settings").addEventListener("click", () => openSettings());
+$("open-settings").addEventListener("click", () => act(() => openSettings()));
 let removeKey = false;
-function openSettings(field) {
-  if (!app) return;
+async function openSettings(field) {
+  if (!app || $("settings").open) return;
+  await tellScreen(); // there may be another screen by now
+  if ($("settings").open) return; // a double click
   $("folder-input").value = app.settings.folder;
   $("own-folder").hidden = !app.own_folder;
   $("existing-input").value = app.settings.existing;
   paintExisting();
   $("highest").checked = app.settings.highest;
-  const size = (app.settings.screen || thisScreen()).join("x");
-  $("screen-size").value = size;
+  $("screen-automatic").textContent = `Automatic (${app.screen.largest.join(" × ")})`;
+  $("screen-size").value = app.screen.chosen ? app.settings.screen.join("x") : "automatic";
   if ($("screen-size").selectedIndex < 0) $("screen-size").value = "custom";
-  [$("screen-width").value, $("screen-height").value] = size.split("x");
+  [$("screen-width").value, $("screen-height").value] = app.settings.screen;
   paintScreenChoice();
   $("settings-error").textContent = "";
   $("version").textContent = `Version ${app.version}`;
@@ -912,12 +913,12 @@ function paintScreenChoice() {
   $("screen-custom").hidden = !custom;
   for (const input of $("screen-custom").children) input.disabled = !custom; // a hidden one must not stop the form
   $("screen-help").textContent = $("highest").checked ? "Not needed while the highest resolution is always downloaded."
-    : `Used to choose the version that fits best. The screen this window is on has ${thisScreen().join(" × ")}. With several screens, choose the largest.`;
+    : "Used to choose the version that fits best. Automatic takes the largest screen of this computer.";
 }
 $("highest").addEventListener("change", paintScreenChoice);
 $("screen-size").addEventListener("change", () => {
-  const custom = $("screen-size").value === "custom";
-  if (!custom) [$("screen-width").value, $("screen-height").value] = $("screen-size").value.split("x"); // to start from
+  const size = $("screen-size").value, custom = size === "custom";
+  if (!custom) [$("screen-width").value, $("screen-height").value] = size === "automatic" ? app.screen.largest : size.split("x"); // to start from
   paintScreenChoice();
   if (custom) $("screen-width").select();
 });
@@ -927,7 +928,7 @@ $("settings-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   try {
     const changes = { folder: $("folder-input").value.trim(), existing: $("existing-input").value.trim() || null, highest: $("highest").checked };
-    if (!changes.highest) changes.screen = [Number($("screen-width").value), Number($("screen-height").value)];
+    if (!changes.highest) changes.screen = $("screen-size").value === "automatic" ? null : [Number($("screen-width").value), Number($("screen-height").value)];
     const key = $("alphacoders-key").value.trim();
     if (key || removeKey) changes.alphacoders_key = key || null;
     await changeSettings(changes);

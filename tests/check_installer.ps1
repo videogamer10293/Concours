@@ -30,7 +30,7 @@ Check "listed among the installed apps: $($installed.DisplayName)" ($Setup -like
 $options = "--port $Port --data `"$data`""
 $state = Open $options
 Check "the app opens as version $($state.version)" ($state.version -eq $installed.DisplayVersion)
-Check "its window shows the page, which reports a screen of $($state.settings.screen -join ' x ')" $state.settings.screen
+Check "its window shows the page, which is on a screen of $($state.screen.page -join ' x ')" $state.screen.page
 if (-not $Folder) { Start-Sleep 3; Screenshot "app" }
 
 Check "updates while the app is open" ((Install "update") -eq 0)

@@ -126,6 +126,15 @@ class WhereTheDataIs(unittest.TestCase):
             self.assertIn("cannot write there", start._cannot_stay(self.app / "file" / "data"))
 
 
+@unittest.skipUnless(os.name == "nt", "other systems leave this to the page")
+class TheScreens(unittest.TestCase):
+    def test_are_found_with_their_real_resolution(self):
+        found = window.screens()
+        self.assertTrue(found)
+        for width, height in found:
+            self.assertTrue(300 <= width <= 20000 and 300 <= height <= 20000, found)
+
+
 @unittest.skipUnless(os.name == "nt", "uses a feature of Windows")
 class TheModelOnWindows(unittest.TestCase):
     def test_ends_when_the_app_is_ended_by_force(self):

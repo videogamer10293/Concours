@@ -21,7 +21,7 @@ class Wallhaven(Site):
     smallest = "1920x1080"
 
     def set_up(self, settings):
-        self.smallest = "x".join(map(str, settings["screen"] or (1920, 1080)))
+        self.smallest = "x".join(map(str, settings["screen"]))
 
     def page(self, brand, number):
         answer, _ = self._get_json(API + "v1/search", {

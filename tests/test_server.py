@@ -54,6 +54,12 @@ class TheLocalServer(unittest.TestCase):
         self.work()
         self.assertEqual(len(self.get("/api/cards?view=review&limit=24").json()), 2)
 
+    def test_the_page_tells_which_screen_it_is_on(self):
+        self.assertIsNone(self.get("/api/state").json()["screen"]["page"])
+        state = self.post("/api/screen", {"size": [2560, 1440]}).json()
+        self.assertEqual((state["settings"]["screen"], state["screen"]), ([2560, 1440], {"chosen": False, "largest": [2560, 1440], "page": [2560, 1440]}))
+        self.assertEqual(self.post("/api/screen", {}).status_code, 400)
+
     def test_opens_the_folder_of_approved_wallpapers(self):
         with mock.patch("wallpaper_picker.server.open_folder") as opened:
             self.assertEqual(self.post("/api/open-folder", {}).status_code, 200)

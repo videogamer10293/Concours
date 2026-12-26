@@ -102,6 +102,12 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as error:
                 raise BadRequest(str(error)) from error
             self._json(self._state())
+        elif self.path == "/api/screen":  # the page tells which screen it is on, and the app looks at all of them
+            try:
+                picker.look_at_screens(body.get("size") or [])
+            except ValueError as error:
+                raise BadRequest(str(error)) from error
+            self._json(self._state())
         elif self.path in ("/api/filters", "/api/model"):
             try:
                 picker.change_filters(body) if self.path == "/api/filters" else picker.change_model(body.get("action"))

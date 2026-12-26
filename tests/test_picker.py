@@ -11,6 +11,7 @@ from tests.fake_site import FERRARI, PORSCHE, FakeSession, car, photo, picture
 from wallpaper_picker import picker as picker_module
 from wallpaper_picker.filters import is_very_white
 from wallpaper_picker.picker import AHEAD, BATCH, Picker
+from wallpaper_picker.library import Library
 from wallpaper_picker.model import ModelError
 from wallpaper_picker.site import SiteError
 from wallpaper_picker.wsupercars import WSupercars
@@ -433,6 +434,18 @@ class SavingWallpapers(PickerTest):
         self.assertEqual(self.files(), ["1-0-1600.jpg", "1-1-2000.jpg"])
         sizes = {card["id"]: card["size"] for card in self.picker.cards("approved", 9)}
         self.assertEqual(sizes, {first["id"]: "2560x1600", second["id"]: "3000x2000"}, "shows what was really saved")
+
+    def test_a_resolution_that_an_earlier_version_took_from_one_of_the_screens_is_not_seen_as_chosen(self):
+        for stored, screen, chosen in (([1920, 1080], (2560, 1440), False), ([1921, 1080], (2560, 1440), False),
+                                       ([3840, 2160], (3840, 2160), True)):
+            with self.subTest(stored), tempfile.TemporaryDirectory() as temp:
+                library = Library(Path(temp) / "library.db")
+                library.change_settings({"screen": stored})
+                library.close()
+                for _ in range(2):  # also the next time
+                    picker = Picker(Path(temp), [], FakeModel(), Path(temp), screens=lambda: [(1920, 1080), (2560, 1440)])
+                    self.assertEqual((picker.screen, picker.state()["screen"]["chosen"]), (screen, chosen))
+                    picker.stop()
 
     def test_marks_wallpapers_that_are_smaller_than_the_screen(self):
         self.make(car(1, "2026-01-01T00:00:00", sizes=["1920x1080"]), car(2, "2026-01-02T00:00:00"))

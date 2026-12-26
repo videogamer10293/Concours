@@ -27,10 +27,10 @@ function Start-App($options) {  # without internet, so that the website is left 
     [void]$app.Handle
     $env:HTTPS_PROXY = ""
 }
-function Wait-ForPage {  # the page tells the app the size of the screen, so then the window really shows it
+function Wait-ForPage {  # the page tells the app which screen it is on, so then the window really shows it
     for ($i = 0; $i -lt 120; $i++) {
         $state = State
-        if ($state.window -and $state.settings.screen) { break }
+        if ($state.window -and $(if ($state.screen) { $state.screen.page } else { $state.settings.screen })) { break }  # else: until 0.12.0
         Start-Sleep 1
     }
     $state

@@ -263,6 +263,38 @@ class SeveralWebsites(PickerTest):
         self.assertEqual(self.wallhaven.lists()[-1]["atleast"], "3840x2160")
         self.assertEqual([card["id"] for card in self.review()], before)
 
+    def test_the_largest_screen_counts_until_the_user_chooses_a_resolution(self):
+        self.make(cars=0, photos=3)
+        found = [(1920, 1080), (2560, 1440), (2160, 3840)]
+        self.picker.screens = lambda: found
+        self.picker.change_settings({"screen": None})
+        self.picker.look_at_screens([1920, 1080])
+        self.work()
+        self.assertEqual((self.picker.screen, self.wallhaven.lists()[-1]["atleast"]), ((2560, 1440), "2560x1440"), "not the upright one")
+        lists = len(self.wallhaven.lists())
+        self.picker.look_at_screens([1920, 1080])
+        self.work()
+        self.assertEqual(len(self.wallhaven.lists()), lists, "nothing is read again while the screens stay the same")
+        found.append((3840, 2160))
+        self.picker.look_at_screens([1920, 1080])
+        self.work()
+        self.assertEqual(self.wallhaven.lists()[-1]["atleast"], "3840x2160")
+        self.picker.change_settings({"screen": [1600, 900]})
+        self.picker.look_at_screens([1920, 1080])
+        state = self.picker.state()
+        self.assertEqual((state["settings"]["screen"], state["screen"]),
+                         ((1600, 900), {"chosen": True, "largest": [3840, 2160], "page": [1920, 1080]}))
+        self.picker.change_settings({"screen": None})
+        self.assertEqual(self.picker.screen, (3840, 2160))
+
+    def test_the_screen_of_the_page_counts_where_the_app_cannot_find_any(self):
+        self.make(cars=0, photos=3)
+        self.picker.change_settings({"screen": None})
+        self.picker.look_at_screens([3440, 1440])
+        self.assertEqual(self.picker.screen, (3440, 1440))
+        for wrong in ([], [0, 1], "big", [1920.5, 1080]):
+            self.assertRaises(ValueError, self.picker.look_at_screens, wrong)
+
     def test_a_slow_website_does_not_hold_up_the_others(self):
         self.make()
         answer = self.wallhaven.get

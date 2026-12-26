@@ -79,6 +79,29 @@ def add_webview2() -> bool:
     return True
 
 
+def screens() -> list[tuple[int, int]]:
+    """The resolution of every screen that is in use, as Windows has it set. Other systems: none, so the page has to tell."""
+    if sys.platform != "win32":
+        return []
+    user32, found = ctypes.WinDLL("user32"), []
+    device = _DisplayDevice(size=ctypes.sizeof(_DisplayDevice))
+    for number in range(100):
+        if not user32.EnumDisplayDevicesW(None, number, ctypes.byref(device), 0):
+            break
+        if not device.flags & 1:  # not part of the desktop
+            continue
+        mode = (ctypes.c_uint32 * 55)()  # a DEVMODEW: its own size is at byte 68, the width at 172 and the height at 176
+        ctypes.c_uint16.from_buffer(mode, 68).value = ctypes.sizeof(mode)
+        if user32.EnumDisplaySettingsW(device.name, -1, ctypes.byref(mode)) and mode[43] and mode[44]:
+            found.append((mode[43], mode[44]))
+    return found
+
+
+class _DisplayDevice(ctypes.Structure):
+    _fields_ = [("size", ctypes.c_uint32), ("name", ctypes.c_wchar * 32), ("text", ctypes.c_wchar * 128),
+                ("flags", ctypes.c_uint32), ("id", ctypes.c_wchar * 128), ("key", ctypes.c_wchar * 128)]
+
+
 def _full_screen(window):
     """A function that switches between the full screen and the window as it was."""
     before = {"maximized": True, "full": False}

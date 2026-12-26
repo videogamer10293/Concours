@@ -49,8 +49,9 @@ REASONS = {"have": "You already have this one", "white": "White background", "no
 
 class Picker:
     def __init__(self, data: Path, sites: list[Site], model: Model, default_folder: Path, home: Path | None = None,
-                 runtime: Path | None = None):
-        """`home` is the app's folder, if it may be moved. Folders and files inside it are remembered from there."""
+                 runtime: Path | None = None, screens: Callable[[], list[tuple[int, int]]] = list):
+        """`home` is the app's folder, if it may be moved. Folders and files inside it are remembered from there.
+        `screens` finds the resolutions of this computer's screens, if it can."""
         self.home = home
         self.thumbs = data / "thumbs"
         self.thumbs.mkdir(parents=True, exist_ok=True)
@@ -80,7 +81,11 @@ class Picker:
         self.threads = [threading.Thread(target=self._run, args=work, daemon=True) for work in (
             ("checks", self.check, self._until_model), ("folders", self.look_at_existing, lambda: None),
             *((site.name, lambda site=site: self.load(site), lambda site=site: site.rest_left() or None) for site in sites))]
+        self.screens = screens
+        self.page_screen: list[int] | None = None  # the screen that the page is on, once it has told
+        self._forget_guess()
         self._set_up_sites()
+        self.look_at_screens()
         if self.library.settings()["only_photos"] is None and model.installed:
             self.library.change_settings({"only_photos": True})
 
@@ -117,8 +122,40 @@ class Picker:
 
     @property
     def screen(self) -> tuple[int, int]:
-        width, height = self.library.settings()["screen"] or (1920, 1080)
+        settings = self.library.settings()
+        width, height = settings["screen"] or settings["largest_screen"] or (1920, 1080)
         return width, height
+
+    def look_at_screens(self, page_screen: list[int] | None = None) -> None:
+        """Remember the largest screen, which counts unless the user chose a resolution. `page_screen`: the one the page is on."""
+        if page_screen is not None:
+            if not _is_resolution(page_screen):
+                raise ValueError("Unknown screen.")
+            self.page_screen = page_screen
+        found = self.screens() or ([page_screen] if page_screen else [])
+        if not found:
+            return
+        before = self.screen
+        largest = max(found, key=lambda size: (size[0] >= size[1], size[0] * size[1]))  # wallpapers are wide, so an upright one
+        if list(largest) != self.library.settings()["largest_screen"]:                  # only counts if there is no other
+            self.library.change_settings({"largest_screen": list(largest)})
+        self._if_new_screen(before)
+
+    def _forget_guess(self) -> None:
+        """Until version 0.12.0 the app kept the resolution of the screen that its window was first on, as if the user chose it."""
+        settings = self.library.settings()
+        if settings["screen"] and not settings["largest_screen"]:
+            width, height = settings["screen"]
+            if any(abs(width - w) <= 2 and abs(height - h) <= 2 for w, h in self.screens()):  # the page rounded it
+                self.library.change_settings({"screen": None, "largest_screen": [width, height]})
+
+    def _if_new_screen(self, before: tuple[int, int]) -> None:
+        if self.screen == before:
+            return
+        self._set_up_sites()
+        for site in self.sites.values():
+            if site.mixed:  # these are asked only for wallpapers that are large enough
+                self.library.read_again(site.name)
 
     @property
     def ahead(self) -> int:
@@ -154,12 +191,15 @@ class Picker:
         settings = self.library.settings()
         existing = settings["existing"]
         without, key = settings.pop("without"), settings.pop("alphacoders_key")
+        screen = {"chosen": settings["screen"] is not None, "largest": settings.pop("largest_screen"), "page": self.page_screen}
         return {
             "counts": counts | self.library.saving(),
             "found": found,  # by the filters
             "brands": self.library.brands(),
             "settings": settings | {"folder": str(self.folder), "existing": str(self._find(existing)) if existing else "", "has_alphacoders_key": bool(key),
+                                    "screen": self.screen,
                                     "only_photos": bool(settings["only_photos"])},
+            "screen": screen,
             "websites": [{"name": site.name, "title": site.title, "mixed": site.mixed, "ready": site.ready}
                          for site in self.sites.values()],
             "without": {view: without.get(view, []) for view in VIEWS},
@@ -279,8 +319,7 @@ class Picker:
             elif name == "existing":
                 valid = value is None or isinstance(value, str) and Path(value).is_absolute() and Path(value).is_dir()
             elif name == "screen":
-                valid = (isinstance(value, list) and len(value) == 2
-                         and all(type(side) is int and 300 <= side <= 20000 for side in value))
+                valid = value is None or _is_resolution(value)
             elif name == "folder":
                 valid = isinstance(value, str) and Path(value).is_absolute()
             else:
@@ -301,13 +340,10 @@ class Picker:
             changes["existing"] = self._remember(Path(changes["existing"]))
         if "without" in changes:
             changes["without"] = self.library.settings()["without"] | changes["without"]
-        new_screen = "screen" in changes and changes["screen"] != self.library.settings()["screen"]
+        screen = self.screen
         self.library.change_settings(changes)
         self._set_up_sites()
-        if new_screen:
-            for site in self.sites.values():
-                if site.mixed:  # these are asked only for wallpapers that are large enough
-                    self.library.read_again(site.name)
+        self._if_new_screen(screen)
         if {"hide_renders", "only_photos", "without"} & set(changes):
             self._use_model()
         if {"folder", "existing"} & set(changes):
@@ -366,7 +402,7 @@ class Picker:
         self.carry_on()
 
     def _set_up_sites(self) -> None:
-        settings = self.library.settings()
+        settings = self.library.settings() | {"screen": self.screen}
         for site in self.sites.values():
             site.set_up(settings)
 
@@ -679,6 +715,10 @@ class Picker:
 
     def _thumbnail_file(self, wallpaper: int) -> Path:
         return self.thumbs / f"{int(wallpaper)}.jpg"
+
+
+def _is_resolution(value) -> bool:
+    return isinstance(value, list) and len(value) == 2 and all(type(side) is int and 300 <= side <= 20000 for side in value)
 
 
 def _own_reason(own: dict) -> str:
