@@ -99,6 +99,12 @@ class Handler(BaseHTTPRequestHandler):
             if view not in VIEWS or not re.fullmatch(r"\d{1,5}", limit):
                 raise BadRequest("Unknown list.")
             self._json(picker.cards(view, int(limit)))
+        elif url.path == "/api/gallery":
+            query = parse_qs(url.query)
+            view, car = query.get("view", [""])[0], query.get("car", [""])[0]
+            if view not in ("review", "hidden") or not re.fullmatch(r"\d{1,12}", car):
+                raise BadRequest("Unknown list.")
+            self._json(picker.gallery(view, int(car)))
         else:
             raise FileNotFoundError
 

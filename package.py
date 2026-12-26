@@ -36,11 +36,17 @@ The wallpapers you approve are saved in Pictures, unless you choose another fold
 
 To update: close the app, and drag the folder "{NAME}" from the new zip file to where this one is.
 Choose to replace the files. Do not delete the old folder first, because your choices are in it.
-If yours is still named "Car wallpaper picker", put the new folder beside it instead. When you open {NAME}, it takes
-over your choices, and you can delete the old folder.
 
 The app can set up an optional AI model for more filters: see "AI model" in the app. It goes in a folder named
 "model" in this folder.
+"""
+# Windows marks what comes out of a downloaded zip file, and .NET, which the window needs, does not load marked files without this
+CONFIG = """<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <runtime>
+    <loadFromRemoteSources enabled="true"/>
+  </runtime>
+</configuration>
 """
 INSTALLED = "The installer adds this file. It tells the app to keep your choices in %LOCALAPPDATA% and not in this folder.\n"
 
@@ -57,6 +63,7 @@ def main() -> None:
         "--distpath", str(dist), "--workpath", str(build), "--specpath", str(build), str(build / "start.py"),
     ], check=True)
     app = dist / NAME
+    (app / f"{NAME}.exe.config").write_text(CONFIG, encoding="utf-8")
     (app / "Read me first.txt").write_text(READ_ME, encoding="utf-8")
     _add_licences(app / "licences")
     shutil.copy(_webview2(), app / "_internal")

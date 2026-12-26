@@ -16,6 +16,8 @@ let changes = 0;     // goes up with every decision, so lists fetched before it 
 let screenTold = false;
 let sending = Promise.resolve(); // decisions reach the app in the order they were made
 const undoable = []; // earlier decisions, newest last: [{id: decision, ...}, ...]
+const galleries = new Map(); // car: {coming, rest}, how many of its photos are still on their way, for the full-screen view
+let waiting = false; // its middle is empty until the next photo of the car is there
 const LOOK_AHEAD = 10; // wallpapers to have ready after the one that is open in the full-screen view
 
 // ---------- Talking to the app ----------
@@ -58,6 +60,7 @@ async function update() {
       }
     }
     if (thisRound === round) paint();
+    updateGallery();
   } catch (error) {
     showTrouble(error.message);
   } finally {
@@ -74,17 +77,110 @@ function merge(found, wanted) {
       Object.assign(card.data, data);
       paintCard(card);
     } else if (wanted && data.opened && $("preview").open) {
-      addCard(data, afterWhatIsInSight());
+      addCard(data, afterThisCar());
     } else if (cards.length < wanted) {
       addCard(data);
     }
   }
 }
 
-/** In the full-screen view, more photos of a car come soon after its first one, but never change what is in sight. */
-function afterWhatIsInSight() {
-  const next = cards.findIndex(({ data }, index) => index > current + 2 && data.decision === "new" && !data.opened);
+/** In the full-screen view, the cars that were started come before new ones, but after the one in the middle. */
+function afterThisCar() {
+  const { car } = cards[current].data;
+  const next = cards.findIndex(({ data }, index) => index > current && data.car !== car && data.decision === "new" && !data.opened);
   return next < 0 ? cards.length : next;
+}
+
+let asking = false, askAgain;
+/** In the full-screen view, the photos of a car stay together. Ask for all that are ready, and how many are on their way. */
+async function updateGallery() {
+  if (!$("preview").open || !inPages() || !cards.length || asking) return;
+  asking = true;
+  clearTimeout(askAgain);
+  const asOf = changes, thisRound = round, { car } = cards[current].data;
+  let soon = true;
+  try {
+    const found = await ask(`/api/gallery?view=${view}&car=${car}`);
+    if (thisRound === round && asOf === changes && $("preview").open && cards[current].data.car === car) {
+      galleries.set(car, found);
+      gather(found.cards);
+      if (!waiting) paintRoll();
+      else if (restOfCar() >= 0) moveTo(restOfCar());
+      else if (!found.coming) goOn();
+      soon = found.coming > 0 && !cards.slice(current + 1, current + 3).every(({ data }) => data.car === car);
+    }
+  } catch { // the regular update tells the user
+    soon = false;
+  } finally {
+    asking = false;
+  }
+  if (soon) askAgain = setTimeout(updateGallery, waiting ? 100 : 300);
+}
+
+/** Put the undecided photos of the car in the middle right after it. */
+function gather(found) {
+  const shown = new Map(cards.map((card) => [card.data.id, card]));
+  for (const data of found) {
+    if (!shown.has(data.id)) addCard(data);
+    else {
+      Object.assign(shown.get(data.id).data, data);
+      paintCard(shown.get(data.id));
+    }
+  }
+  const here = cards[current], after = cards.slice(current + 1);
+  const isNext = ({ data }) => data.car === here.data.car && data.decision === "new";
+  const next = after.filter(isNext);
+  cards = [...cards.slice(0, current + 1), ...next, ...after.filter((card) => !isNext(card))];
+  if (next.some((card, index) => after[index] !== card)) here.node.after(...next.map(({ node }) => node));
+}
+
+/** The next undecided photo of the car in the middle, or one that the user passed over. -1 if there is none. */
+function restOfCar() {
+  const left = ({ data }, index) => index !== current && data.car === cards[current].data.car && data.decision === "new";
+  const later = cards.findIndex((card, index) => index > current && left(card, index));
+  return later >= 0 ? later : cards.findIndex(left);
+}
+
+/** Whether more photos of the car in the middle are on their way, as far as the page knows. */
+function moreToCome() {
+  const { car, others } = cards[current].data;
+  return inPages() && others > 0 && (galleries.get(car)?.coming ?? 1) > 0;
+}
+
+/** Go on to the next undecided wallpaper. In the full-screen view, that is one of the same car as long as there are any. */
+function goOn(sameCar = true) {
+  const together = $("preview").open && inPages();
+  const { car } = cards[current].data;
+  waiting = together && sameCar && restOfCar() < 0 && moreToCome();
+  if (waiting) {
+    paintPreview();
+    return updateGallery();
+  }
+  let later = together && sameCar ? restOfCar() : -1;
+  if (later < 0) later = cards.findIndex(({ data }, index) => index > current && data.decision === "new" && (sameCar || data.car !== car));
+  if (later >= 0) moveTo(later);
+  else if (!inPages() && current + 1 < cards.length) moveTo(current + 1);
+  else if ($("preview").open) {
+    paintPreview();
+    say("That was the last one that is ready.");
+  } else if (cards.every(({ data }) => data.decision !== "new")) $("next").focus();
+}
+
+/** Skip a car while its next photo is still on its way. */
+async function skipRest() {
+  const { car, group } = cards[current].data, rest = galleries.get(car)?.rest;
+  if (!rest) return say(`One moment: the app is looking for more of this ${group}.`);
+  const before = { [rest]: "new" };
+  undoable.push(before);
+  galleries.delete(car);
+  const sent = send({ [rest]: "skipped" });
+  goOn(false);
+  try {
+    await sent;
+  } catch (error) {
+    undoable.splice(undoable.indexOf(before), 1);
+    throw error;
+  }
 }
 
 /** The app looks at all screens itself. Where it cannot, it uses the one that the page is on. */
@@ -148,6 +244,7 @@ async function send(decisions) {
 
 async function decideCurrent(decision) {
   if (!cards.length) return;
+  if (waiting) return decision === "skipped" ? skipRest() : say(`One moment: the next photo of this ${cards[current].data.group} is loading.`);
   closeFull();
   const card = cards[current];
   if (decision === "skipped" && card.data.decision === "approved") {
@@ -155,13 +252,7 @@ async function decideCurrent(decision) {
   }
   const decided = decide([card], decision); // move on without waiting, so that a quick next key means the next wallpaper
   if (decision === "skipped") leaveOut([card]);
-  const later = cards.findIndex(({ data }, index) => index > current && data.decision === "new");
-  if (later >= 0) moveTo(later);
-  else if (!inPages() && current + 1 < cards.length) moveTo(current + 1);
-  else if ($("preview").open) {
-    paintPreview();
-    say("That was the last one that is ready.");
-  } else if (cards.every(({ data }) => data.decision !== "new")) $("next").focus();
+  goOn(decision !== "skipped");
   await decided;
 }
 
@@ -190,6 +281,7 @@ async function skipOthers() {
 async function undo() {
   const last = undoable.pop();
   if (!last) return say("There is nothing to undo.");
+  galleries.clear(); // a car that was skipped may have more photos again
   const sent = send(last);
   const index = cards.findIndex(({ data }) => data.id in last);
   if (index >= 0) moveTo(index);
@@ -218,6 +310,8 @@ function emptyPage() {
   $("preview").close();
   cards = [];
   current = 0;
+  waiting = false;
+  galleries.clear();
   $("grid").replaceChildren();
   window.scrollTo(0, 0);
   if (app) paint();
@@ -474,12 +568,14 @@ function say(text) {
 function moveTo(index) {
   if (index < 0 || index >= cards.length) return;
   closeFull();
+  waiting = false;
   cards[current]?.node.classList.remove("current");
   current = index;
   const { node } = cards[current];
   node.classList.add("current");
   if ($("preview").open) {
     paintPreview();
+    updateGallery();
   } else {
     node.focus({ preventScroll: true });
     node.scrollIntoView({ block: "nearest" });
@@ -504,7 +600,7 @@ function openPreview() {
   $("preview").showModal();
   paintKeys();
   turning.clear();
-  $("roll").replaceChildren();
+  for (const node of document.querySelectorAll("#roll .turning:not(#coming)")) node.remove();
   turnedTo = current;
   paintPreview();
   update(); // there may be room for more wallpapers after this one
@@ -515,20 +611,35 @@ function paintPreview() {
   paintRoll();
 }
 
+/** Where the thumbnails end that may be in sight. A new car is not shown before all photos of this one are decided. */
+function endOfSight() {
+  if (!inPages()) return cards.length;
+  const after = (start) => {
+    let end = start;
+    while (cards[end]?.data.car === cards[start]?.data.car && end < cards.length) end += 1;
+    return end;
+  };
+  const { group, decision } = cards[current].data;
+  if (group === "photo") return cards.length; // from a website without galleries
+  const end = after(current);
+  return decision === "new" || moreToCome() || restOfCar() >= 0 ? end : after(end);
+}
+
 /** Put every thumbnail in its place. The next key can be pressed at once: nothing waits for the movement. */
 function paintRoll() {
   const card = cards[current];
   if (!card) return;
-  const place = (index) => Math.min(Math.max(index - current, PLACES.first), PLACES.last);
+  const middle = current + (waiting ? 1 : 0); // while waiting, the one that was decided moves up already
+  const place = (index) => Math.min(Math.max(index - middle, PLACES.first), PLACES.last);
   const opening = !turning.size;
-  const start = Math.max(0, current + PLACES.first);
-  const near = cards.slice(start, current + PLACES.last + 3).map((one, index) => [one, place(start + index)]); // the last few wait out of sight, loaded
+  const start = Math.max(0, middle + PLACES.first);
+  const near = cards.slice(start, Math.min(middle + PLACES.last + 3, endOfSight())).map((one, index) => [one, place(start + index)]); // the last few wait out of sight, loaded
   const wanted = new Set(near.map(([{ data }]) => data.id));
 
   for (const [id, node] of turning) {
     if (wanted.has(id)) continue;
     const index = cards.findIndex(({ data }) => data.id === id);
-    if (index < 0) node.classList.add("gone"); // its car was skipped
+    if (index < 0 || (place(index) > PLACES.first && place(index) < PLACES.last)) node.classList.add("gone"); // its car was skipped, or is not in turn yet
     else node.dataset.place = place(index);
     turning.delete(id);
     setTimeout(() => node.remove(), 300); // when it is out of sight
@@ -536,7 +647,7 @@ function paintRoll() {
   for (const [one, where] of near) {
     if (turning.has(one.data.id)) continue;
     const node = $("turning").content.firstElementChild.cloneNode(true);
-    node.dataset.place = opening ? where : turnedTo < current ? PLACES.last : turnedTo > current ? PLACES.first : PLACES.last;
+    node.dataset.place = opening ? where : turnedTo > current ? PLACES.first : PLACES.last;
     node.querySelector("img").src = `/thumb/${one.data.id}`;
     node.addEventListener("click", () => moveTo(cards.indexOf(one)));
     turning.set(one.data.id, node);
@@ -551,7 +662,9 @@ function paintRoll() {
     paintSize(node.querySelector(".resolution"), one.data);
   }
   turnedTo = current;
-  const text = [card.data.title, card.data.size.replace("x", " × "), outcome(card) || "Not decided",
+  $("coming").hidden = !waiting;
+  $("coming").textContent = `Loading the next photo of this ${card.data.group}…`;
+  const text = waiting ? card.data.title : [card.data.title, card.data.size.replace("x", " × "), outcome(card) || "Not decided",
     inPages() && card.data.others ? `${card.data.others} more of this ${card.data.group}` : "",
     websites(view).length > 1 ? card.data.site : ""].filter(Boolean).join(" · ");
   if ($("preview-title").textContent !== text) $("preview-title").textContent = $("preview-title").title = text;
@@ -559,10 +672,12 @@ function paintRoll() {
 }
 
 /** In the full-screen view, → skips the car. After going back, it goes forward over what was already decided. */
-const canSkip = () => inPages() && cards[current]?.data.decision === "new";
+const canSkip = () => inPages() && (waiting || cards[current]?.data.decision === "new");
 
 function skipOrForward() {
   if (canSkip()) return decideCurrent("skipped");
+  const { car, decision } = cards[current].data;
+  if (inPages() && decision !== "skipped" && cards[current + 1]?.data.car !== car && (restOfCar() >= 0 || moreToCome())) return goOn();
   if (current + 1 < cards.length) return moveTo(current + 1);
   return say("That was the last one that is ready.");
 }
@@ -572,6 +687,7 @@ let fullOf = null; // the wallpaper that is shown like this
 let cut = null; // where the part is that fits the screen: 0 top or left, 1 bottom or right. null: where Windows puts it
 
 async function openFull() {
+  if (waiting) return;
   const { data } = cards[current];
   if (fullOf === data.id) return closeFull();
   fullOf = data.id;
@@ -711,6 +827,7 @@ $("preview").addEventListener("cancel", (event) => { // Escape, if it did not co
 });
 $("preview").addEventListener("close", () => {
   closeFull();
+  waiting = false;
   cards[current]?.node.focus();
 });
 

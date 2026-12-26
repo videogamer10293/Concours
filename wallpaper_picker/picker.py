@@ -28,6 +28,9 @@ from .wsupercars import WSupercars
 BATCH = 24                     # wallpapers on one page
 AHEAD = 60                     # the most to have ready. Fewer are enough for someone who decides slowly: one page, and
 PACE = 60                      # as many more as were decided in this many seconds
+MOST_IN_GALLERY = 1000         # photos of one car for the page
+IN_SIGHT = 3                   # photos of the car in the middle of the full-screen view: that one and the two below
+WATCHED = 5                    # seconds after which the app takes it that nobody looks at that car any more
 FOLLOWING = 8                  # how many more photos of the cars that the user opened to have ready at least
 UNATTENDED = 200               # requests to make for the review page before the user does something again
 NEW_CARS_AFTER = 12 * 60 * 60  # seconds before looking for new cars in a list again
@@ -74,8 +77,9 @@ class Picker:
         self.restoring = False     # a backup waits for the next start
         self.loaded = 0            # requests made for the review page since the user last did something
         self.decided: deque[float] = deque(maxlen=AHEAD)  # when the last decisions were made
-        self.last_turn: dict[str, float] = {}  # when something was last loaded from each website
+        self.last_turn: dict[str, int] = {}  # which request was the last one to each website
         self.turns = Counter()     # how often that was
+        self.watched = 0, 0.0      # the car in the middle of the full-screen view, and when the page last said so
         self.loading = Counter()   # thumbnails that are on their way from each website
         self.failures = Counter()  # failed tries per wallpaper since the app started
         self.problems: dict[str, str] = {}  # what went wrong in each worker, until it works again
@@ -272,11 +276,27 @@ class Picker:
         """The brands whose lists are read."""
         return self.library.settings()["brands"] or [ALL_BRANDS]
 
-    def cards(self, view: str, limit: int) -> list[dict]:
+    def gallery(self, view: str, car: int) -> dict:
+        """The undecided photos of the car in the middle of the full-screen view, which stay together there. They are
+        loaded before anything else. `coming` says how many are worth waiting for."""
+        found = self.library.gallery(car, self.model_in_use)
+        site = self.sites.get(found["site"])
+        coming = found["coming"] if view == "review" and site in self._chosen("review") and not site.rest_left() else 0
+        if view == "review":
+            before, self.watched = self._watched(), (car, time.monotonic())
+            if before != car:
+                self.carry_on()
+        return {"cards": self.cards(view, MOST_IN_GALLERY, car), "coming": coming, "rest": found["rest"] if coming else None}
+
+    def _watched(self) -> int | None:
+        car, when = self.watched
+        return car if car and time.monotonic() - when < WATCHED else None
+
+    def cards(self, view: str, limit: int, car: int | None = None) -> list[dict]:
         screen, settings = self.screen, self.library.settings()
         own = {one["id"]: _own_reason(one) for one in self.library.filters()}
         cards = []
-        for w in self.library.cards(view, limit, self._names(view), self.model_in_use):
+        for w in self.library.cards(view, limit, self._names(view), self.model_in_use, car):
             size, site = _saved_size(w) or best_first(w["sizes"], screen, settings["highest"])[0], self.sites[w["site"]]
             cards.append({
                 "id": w["id"], "title": w["title"], "link": w["link"], "decision": w["decision"],
@@ -555,7 +575,7 @@ class Picker:
             return False
         sites = self._chosen("review")
         chosen = site in sites
-        if chosen and self._try(site, self._refresh_lists):
+        if chosen and self._try(site, self._load_watched) or chosen and self._try(site, self._refresh_lists):
             return True
         by_site = self.library.counts(self.model_in_use)
 
@@ -665,7 +685,8 @@ class Picker:
         """Ask the model about one thumbnail. As soon as one answer sets it aside, the other questions are not needed."""
         if not self.model_in_use or self.model.refresh() != "on":
             return False
-        wallpaper = self.library.next_unscored(self._names("review"))
+        watched, sites = self._watched(), self._names("review")
+        wallpaper = watched and self.library.next_unscored(sites, watched) or self.library.next_unscored(sites)
         if not wallpaper:
             return False
         picture = self.thumbnail(wallpaper["id"])
@@ -703,6 +724,20 @@ class Picker:
         """The brands are those of wsupercars. Other websites are searched for the same name."""
         return next((one for one in self.library.brands() if one["id"] == brand), None)
 
+    def _load_watched(self, site: Site) -> bool:
+        """The next photo of the car that the user looks at: only what is in sight, and more once the user has decided about one."""
+        car = self._watched()
+        wallpaper = car and self.loaded < UNATTENDED and self.library.next_of_car(car, [site.name])
+        if not wallpaper:
+            return False
+        found = self.library.gallery(car, self.model_in_use)
+        if found["here"] + found["unlooked"] >= (FOLLOWING if found["opened"] else IN_SIGHT):
+            return False
+        self._fetch_thumbnail(site, wallpaper)
+        with self.changed:
+            self.loaded += 1
+        return True
+
     def _load(self, site: Site, opened: bool = False) -> bool:
         """One request for the review page: a missing thumbnail, or else the next cars on a list.
 
@@ -710,7 +745,7 @@ class Picker:
         """
         if self.loaded >= UNATTENDED:
             return False
-        self.last_turn[site.name] = time.monotonic()
+        self.last_turn[site.name] = 1 + max(self.last_turn.values(), default=0)
         wallpaper = self.library.next_without_thumbnail([site.name], opened)
         if opened and not wallpaper:
             return False

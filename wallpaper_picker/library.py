@@ -358,17 +358,25 @@ class Library:
         """`opened`: only the other photos of a car that the user is deciding about."""
         return self._turn("t.to_fetch AND t.opened" if opened else "t.to_fetch", sites)
 
-    def next_unscored(self, sites: list[str]) -> dict | None:
+    def next_of_car(self, car: int, sites: list[str]) -> dict | None:
+        """The next photo of this car to fetch."""
+        return self._turn("t.car = :car AND t.thumb = 0 AND t.decision = 'new' AND t.by_title IS NULL", sites, car=car)
+
+    def next_unscored(self, sites: list[str], car: int | None = None) -> dict | None:
+        """`car`: only its photos, also those that are not in turn."""
+        if car:
+            return self._turn("t.car = :car AND t.undecided AND NOT t.set_aside AND NOT t.scored", sites, model_in_use=True, car=car)
         return self._turn("t.in_turn AND NOT t.scored", sites, TAKING_TURNS, model_in_use=True)
 
     def next_to_save(self, sites: list[str]) -> dict | None:
         return _wallpaper(self._one("SELECT w.*, c.site FROM wallpapers w JOIN cars c ON c.id = w.car WHERE w.decision = 'approved' "
                                     f"AND w.file IS NULL AND w.problem IS NULL AND {_one_of(sites)} ORDER BY w.decided LIMIT 1"))
 
-    def _turn(self, condition: str, sites: list[str], order: str = IN_ORDER, model_in_use: bool = False) -> dict | None:
+    def _turn(self, condition: str, sites: list[str], order: str = IN_ORDER, model_in_use: bool = False,
+              car: int | None = None) -> dict | None:
         return _wallpaper(self._one(
             f"{self._of_brands(TURNS)} SELECT w.*, t.site, t.ask_render, t.ask_photo, t.ask_own FROM turns t JOIN wallpapers w ON w.id = t.id "
-            f"JOIN cars c ON c.id = w.car WHERE {condition} AND {_one_of(sites)} {order} LIMIT 1", self._view(model_in_use)))
+            f"JOIN cars c ON c.id = w.car WHERE {condition} AND {_one_of(sites)} {order} LIMIT 1", self._view(model_in_use) | {"car": car}))
 
     def set_thumbnail(self, wallpaper: int, white: bool) -> None:
         self._update(wallpaper, thumb=1, white=white)
@@ -454,9 +462,12 @@ class Library:
     def wallpaper(self, wallpaper: int) -> dict | None:
         return _wallpaper(self._one("SELECT * FROM wallpapers WHERE id = ?", (wallpaper,)))
 
-    def cards(self, view: str, limit: int, sites: list[str], model_in_use: bool = False) -> list[dict]:
+    def cards(self, view: str, limit: int, sites: list[str], model_in_use: bool = False, car: int | None = None) -> list[dict]:
+        """`car`: only its photos, also those that are not in turn."""
         if view in ("review", "hidden"):
-            condition = "t.in_turn AND t.scored" if view == "review" else "t.undecided AND t.set_aside"
+            condition = "t.undecided AND t.set_aside" if view == "hidden" else "t.in_turn AND t.scored"
+            if car:
+                condition = f"t.car = :car AND {condition if view == 'hidden' else 't.undecided AND NOT t.set_aside AND t.scored'}"
             chosen = f"""{self._of_brands(TURNS)}, chosen AS (
                 SELECT t.id, t.opened, t.reason, COALESCE(t.by_title, t.by_picture) AS own, {TURN} AS turn
                 FROM turns t JOIN cars c ON c.id = t.car WHERE {condition} AND {_one_of(sites)} {TAKING_TURNS} LIMIT :limit)"""
@@ -473,8 +484,17 @@ class Library:
                                  (SELECT COUNT(*) FROM wallpapers other WHERE other.car = w.car AND other.id != w.id
                                   AND other.decision = 'new' AND other.thumb >= 0) AS others
                              FROM chosen JOIN wallpapers w ON w.id = chosen.id JOIN cars c ON c.id = w.car ORDER BY {order}""",
-                         self._view(model_in_use) | {"limit": limit})
+                         self._view(model_in_use) | {"limit": limit, "car": car})
         return [_wallpaper(row) for row in rows]
+
+    def gallery(self, car: int, model_in_use: bool = False) -> dict:
+        """How far the undecided photos of one car are: `coming` may still have to be fetched or checked, and `rest` is one of those."""
+        return dict(self._one(f"""{self._of_brands(TURNS)} SELECT MAX(opened) AS opened, MAX(site) AS site,
+            COUNT(CASE WHEN undecided AND NOT set_aside THEN 1 END) AS here, COUNT(CASE WHEN coming THEN 1 END) AS coming,
+            COUNT(CASE WHEN coming AND thumb = 1 AND look IS NULL THEN 1 END) AS unlooked, MIN(CASE WHEN coming THEN id END) AS rest
+            FROM (SELECT *, decision = 'new' AND (thumb = 0 AND by_title IS NULL OR thumb = 1 AND look IS NULL
+                                                  OR undecided AND NOT set_aside AND NOT scored) AS coming
+                  FROM turns WHERE car = :car)""", self._view(model_in_use) | {"car": car}))
 
     def counts(self, model_in_use: bool = False) -> dict[str, dict]:
         """How many wallpapers there are of each kind, for each website."""

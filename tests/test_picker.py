@@ -1,3 +1,4 @@
+import math
 import tempfile
 import time
 import unittest
@@ -157,6 +158,49 @@ class OnePhotoPerCar(PickerTest):
         self.decide("1-0", "approved")
         self.assertEqual(self.names(self.review()), ["2-1", "2-2", "1-1", "1-2", "3-0"])
         self.assertEqual(self.session.count("/thumbnails/"), 7)
+
+    def car_of(self, name):
+        row, = self.picker.library._all("SELECT car FROM wallpapers WHERE photo LIKE ?", (f"%/{name}",))
+        return row["car"]
+
+    def test_the_photos_of_the_car_in_the_middle_come_first_and_together(self):
+        self.make(*[car(n, date, wallpapers=20) for n, date in enumerate(dates(60), 1)])
+        self.work()
+        number = self.car_of("5-0")
+        found = self.picker.gallery("review", number)
+        self.assertEqual((self.names(found["cards"]), found["coming"]), (["5-0"], 19))
+        self.picker.step()
+        self.assertEqual(self.session.asked[-1].rsplit("/", 1)[1][:3], "5-1", "before anything else")
+        self.work()
+        found = self.picker.gallery("review", number)
+        self.assertEqual((self.names(found["cards"]), found["coming"]), (["5-0", "5-1", "5-2"], 17), "only what is in sight")
+        self.assertNotIn("5-1", self.names(self.review(100)), "the page still shows one photo of each car")
+        self.decide("5-0", "rejected")
+        found = self.picker.gallery("review", number)
+        self.assertEqual((len(found["cards"]), found["coming"]), (picker_module.FOLLOWING, 19 - picker_module.FOLLOWING))
+        self.picker.decide({found["rest"]: "skipped"})  # while its next photo is on its way
+        self.assertEqual(self.picker.gallery("review", number) | {"cards": []}, {"cards": [], "coming": 0, "rest": None})
+
+    def test_does_not_wait_for_more_of_a_car_when_the_website_rests(self):
+        self.three_cars()
+        self.site.rest_until = math.inf
+        self.assertEqual(self.picker.gallery("review", self.car_of("1-0"))["coming"], 0)
+
+    def test_photos_that_were_set_aside_stay_together_too(self):
+        self.three_cars(white=[0, 1])
+        self.assertEqual(self.names(self.picker.gallery("hidden", self.car_of("2-0"))["cards"]), ["2-0", "2-1"])
+
+    def test_the_model_checks_the_car_in_the_middle_first(self):
+        self.make(*[car(n, date) for n, date in enumerate(dates(3), 1)])
+        self.work()
+        number = self.car_of("3-0")
+        self.picker.gallery("review", number)
+        self.work()
+        ask = {"hide_white": False, "hide_renders": True, "only_photos": None, "likely_first": False,
+               "threshold": 0.5, "model_in_use": True, "mixed": ""}
+        with mock.patch.object(self.picker.library, "_view", return_value=ask):
+            self.assertEqual(self.names([self.picker.library.next_unscored(["wsupercars"], number)]), ["3-0"])
+            self.assertEqual(self.picker.library.gallery(number, True)["coming"], 3)
 
     def test_nothing_more_is_loaded_of_a_skipped_car(self):
         self.three_cars()

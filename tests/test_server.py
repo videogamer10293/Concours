@@ -4,6 +4,7 @@ import json
 import math
 import tempfile
 import threading
+import time
 import unittest
 import zipfile
 from unittest import mock
@@ -66,6 +67,10 @@ class TheLocalServer(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(saved.content)) as backup:
             self.assertNotIn(b"secret-key-1", backup.read("library.db"))
             self.assertIn(f"thumbs/{card}.jpg", backup.namelist())
+        for _ in range(100):  # the last part arrives a moment before the app deletes its file
+            if not list(picker.data.glob("backup-*")):
+                break
+            time.sleep(0.05)
         self.assertEqual([path.name for path in picker.data.glob("backup-*")], [])
         self.post("/api/decide", {"decisions": {card: "new"}})
 
@@ -146,6 +151,13 @@ class TheLocalServer(unittest.TestCase):
         self.server.save_as.return_value = None  # cancelled
         self.assertEqual(self.post("/api/save-backup", {}).json(), {"saved": None})
         self.assertEqual(list(data.glob("backup-*")), [])
+
+    def test_gives_the_photos_of_one_car(self):
+        card, = self.get("/api/cards?view=review&limit=24").json()
+        found = self.get(f"/api/gallery?view=review&car={card['car']}").json()
+        self.assertEqual(([one["id"] for one in found["cards"]], found["coming"]), ([card["id"]], 2))
+        for wrong in ("view=approved&car=1", "view=review&car=x", "view=review"):
+            self.assertEqual(self.get(f"/api/gallery?{wrong}").status_code, 400, wrong)
 
     def test_other_websites_cannot_use_it(self):
         self.assertEqual(self.get("/api/state", Host="evil.example").status_code, 400)

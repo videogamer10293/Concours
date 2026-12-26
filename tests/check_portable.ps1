@@ -39,6 +39,8 @@ function Set-Folder($folder) {
 Computer
 $version = [regex]::Match($Zip, "-(\d+\.\d+\.\d+)-portable\.zip$").Groups[1].Value
 Expand-Archive $Zip $first
+# File Explorer marks what it unpacks from a downloaded zip file like this, and .NET does not load marked files by itself. For the program, Windows would ask first
+Get-ChildItem $first -Recurse -File -Exclude "$name.exe" | ForEach-Object { Set-Content -LiteralPath $_.FullName -Stream Zone.Identifier -Value "[ZoneTransfer]", "ZoneId=3" }
 $program = "$first\$name\$name.exe"
 if (WebView2Version) {
     $state = Open $options
@@ -54,7 +56,7 @@ if (WebView2Version) {
     $state = Wait-ForPage
     Check "adds WebView2 when it is missing: $(WebView2Version)" (WebView2Version)
 }
-Check "opens as version $($state.version)" ($state.version -eq $version)
+Check "opens as version $($state.version), with files that are marked as downloaded" ($state.version -eq $version)
 Check "its window shows the page, which is on a screen of $($state.screen.page -join ' x ')" $state.screen.page
 Check "keeps its data in its own folder" (Test-Path "$first\$name\data\library.db")
 Check "and nowhere else" ((Test-Path $apart) -eq $wasThere)

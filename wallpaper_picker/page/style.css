@@ -273,6 +273,8 @@ dialog::backdrop { background: rgb(0 0 0 / 0.65); }
 .turning:is([data-decision="rejected"], [data-decision="skipped"]):not([data-place="0"]) img { opacity: 0.35; }
 .turning[data-decision="approved"] .tag { color: var(--approve); }
 .turning:is([data-decision="rejected"], [data-decision="skipped"]) .tag { color: var(--reject); }
+#coming { display: grid; place-items: center; color: var(--quiet); font-size: 20px; transition: none; }
+#coming[hidden] { display: none; }
 .turning.gone { opacity: 0 !important; }
 @media (prefers-reduced-motion: reduce) { .turning, .turning img { transition: none; } }
 
