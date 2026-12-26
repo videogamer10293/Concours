@@ -61,7 +61,7 @@ Changed your mind? Press `U` to undo, or open the **Approved** or **Rejected** t
 
 Many car wallpapers are computer renders, not photos. Concours can add an AI model that recognises most of the obvious ones, as well as art, game pictures and photos without a car. It runs on your own computer, so no pictures are sent anywhere.
 
-Open **AI model** at the top right and choose **Download and set up**. The download is 6.2 GB, and you need a graphics card with about 7 GB of free memory, which usually means an 8 GB card or better. The app tells you if yours seems too weak. You can remove the model on the same page.
+Open **AI model** at the top right and choose **Download and set up**. The download is 6.2 GB, and you need a graphics card with about 7 GB of free memory, which usually means an 8 GB card or better. The app tells you if yours seems incompatible. You can remove the model on the same page.
 
 With the model you can also filter by what a picture shows, such as `people` or `the inside of a car`.
 
