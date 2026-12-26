@@ -6,6 +6,7 @@ The first run downloads what they need into tools/.
 
 import hashlib
 import importlib.metadata
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -60,6 +61,8 @@ def main() -> None:
         "--name", NAME, "--icon", str(ROOT / "wallpaper_picker/icon.ico"), "--paths", str(ROOT),
         "--add-data", f"{ROOT / 'wallpaper_picker/page'};wallpaper_picker/page",
         "--add-data", f"{ROOT / 'wallpaper_picker/icon.ico'};wallpaper_picker",
+        "--add-data", f"{ROOT / 'wallpaper_picker/cars.onnx'};wallpaper_picker",
+        *(f"--exclude-module=onnxruntime.{part}" for part in ("transformers", "quantization", "tools", "datasets", "backend")),
         "--distpath", str(dist), "--workpath", str(build), "--specpath", str(build), str(build / "start.py"),
     ], check=True)
     app = dist / NAME
@@ -133,6 +136,10 @@ def _add_licences(folder: Path) -> None:
     """The licences of everything in the package ask to be passed on with it."""
     folder.mkdir()
     shutil.copy(Path(sys.base_prefix) / "LICENSE.txt", folder / "Python.txt")
+    shutil.copy(ROOT / "wallpaper_picker/cars LICENSE.txt", folder / "YOLOX LICENSE.txt")
+    detector = Path(importlib.util.find_spec("onnxruntime").origin).parent
+    for name in ("LICENSE", "ThirdPartyNotices.txt"):
+        shutil.copy(detector / name, folder / f"onnxruntime {Path(name).stem}.txt")
     for package in importlib.metadata.distributions():
         for file in package.files or []:
             if file.name.upper().startswith(("LICENSE", "LICENCE", "COPYING", "NOTICE")) and ".dist-info" in str(file):

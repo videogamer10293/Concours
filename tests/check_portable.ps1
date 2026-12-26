@@ -42,6 +42,10 @@ Expand-Archive $Zip $first
 # File Explorer marks what it unpacks from a downloaded zip file like this, and .NET does not load marked files by itself. For the program, Windows would ask first
 Get-ChildItem $first -Recurse -File -Exclude "$name.exe" | ForEach-Object { Set-Content -LiteralPath $_.FullName -Stream Zone.Identifier -Value "[ZoneTransfer]", "ZoneId=3" }
 $program = "$first\$name\$name.exe"
+$answer = "$Output\find-car.txt"
+[void](Run $program "--find-car `"$PSScriptRoot\drawn_car.png`" `"$answer`"")
+$found = Get-Content $answer -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json
+Check "finds the car in a picture: $($found.car -join ', ')" ($found.works -and $found.car[1] -gt 0.5)
 if (WebView2Version) {
     $state = Open $options
 } else {

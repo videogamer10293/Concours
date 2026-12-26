@@ -20,7 +20,7 @@ echo First start: setting things up. This takes about a minute.
 %FOUND% -m venv .venv || goto failed
 
 :packages
-"%APP%" -c "import PIL, requests, webview" >nul 2>nul && goto run
+"%APP%" -c "import onnxruntime, PIL, requests, webview" >nul 2>nul && goto run
 echo Getting what the app needs...
 "%APP%" -m pip install --quiet --disable-pip-version-check -r requirements.txt || goto failed
 

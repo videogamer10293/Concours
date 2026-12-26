@@ -89,6 +89,7 @@ nav button[aria-current="page"] { background: var(--raised); font-weight: 600; }
 
 body:not([data-view="review"], [data-view="hidden"]) .for-review,
 body:not([data-view="approved"]) .for-approved,
+body:not([data-view="framing"]) .for-framing,
 body:not([data-view="model"]) .for-model,
 body:not([data-view="statistics"]) .for-statistics,
 body:is([data-view="model"], [data-view="statistics"]) :is(#websites, #grid, #end, footer) { display: none; }
@@ -139,7 +140,8 @@ kbd {
 
 .card.current .shot { outline: 3px solid var(--mark); outline-offset: 3px; }
 .card:is([data-decision="rejected"], [data-decision="skipped"]) img { opacity: 0.22; }
-.card[data-decision="approved"] .shot { box-shadow: 0 0 0 3px var(--approve); }
+body[data-view="framing"] .card.framed img { opacity: 0.35; }
+body:not([data-view="framing"]) .card[data-decision="approved"] .shot { box-shadow: 0 0 0 3px var(--approve); }
 
 .tag {
   position: absolute;
@@ -162,7 +164,8 @@ kbd {
 .actions button:hover { background: #000; }
 button.approve { color: var(--approve); }
 button.reject { color: var(--reject); }
-.card[data-decision="approved"] .approve, .card[data-decision="rejected"] .reject { display: none; }
+body:not([data-view="framing"]) .card[data-decision="approved"] .approve, .card.framed .approve, .card[data-decision="rejected"] .reject { display: none; }
+body[data-view="framing"] .card[data-decision="rejected"] .approve { display: none; }
 
 .caption { display: flex; justify-content: space-between; gap: 12px; padding: 7px 2px 0; }
 .caption a { overflow: hidden; color: inherit; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }

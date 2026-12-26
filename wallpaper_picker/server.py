@@ -84,6 +84,8 @@ class Handler(BaseHTTPRequestHandler):
             self._picture(picker.thumbnail(int(picture[1])))
         elif picture := re.fullmatch(r"/full/(\d{1,12})", url.path):
             self._picture(self._full(int(picture[1]))[1])
+        elif picture := re.fullmatch(r"/whole/(\d{1,12})", url.path):
+            self._picture(self._full(int(picture[1]), framing=True)[1])
         elif url.path == "/api/state":
             self._json(self._state())
         elif url.path == "/api/statistics":
@@ -173,7 +175,19 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/full":  # get it from the website, so that the page can show it at once or say what is wrong
             if type(body.get("id")) is not int:
                 raise BadRequest("Unknown wallpaper.")
-            self._json({"size": self._full(body["id"])[0]})
+            framing = body.get("framing") is True  # then it is about all of a picture of which a part was saved
+            size, data = self._full(body["id"], framing)
+            self._json({"size": size, "centered": picker.center(body["id"], data, framing)})
+        elif self.path == "/api/frame":
+            frames, back = body.get("frames", {}), body.get("back", [])
+            if not (isinstance(frames, dict) and all(re.fullmatch(r"\d{1,12}", key) for key in frames)
+                    and isinstance(back, list) and all(type(one) is int for one in back)):
+                raise BadRequest("Unknown wallpaper.")
+            picker.unframe(back)
+            try:
+                self._json(picker.frame({int(key): cut for key, cut in frames.items()}))
+            except ValueError as error:
+                raise BadRequest(str(error)) from error
         elif self.path == "/api/carry-on":
             picker.carry_on()
             self._json({})
@@ -234,9 +248,10 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             file.unlink(missing_ok=True)
 
-    def _full(self, wallpaper: int) -> tuple[str, bytes]:
+    def _full(self, wallpaper: int, framing: bool = False) -> tuple[str, bytes]:
+        picker = self.server.picker
         try:
-            return self.server.picker.full_picture(wallpaper)
+            return picker.whole_picture(wallpaper) if framing else picker.full_picture(wallpaper)
         except SiteError as error:
             raise BadRequest(str(error)) from error
 

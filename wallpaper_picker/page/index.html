@@ -15,6 +15,7 @@
       <button type="button" data-view="review">Review</button>
       <button type="button" data-view="hidden">Probably not <span class="count"></span></button>
       <button type="button" data-view="approved">Approved <span class="count"></span></button>
+      <button type="button" data-view="framing">Framing <span class="count"></span></button>
       <button type="button" data-view="rejected">Rejected <span class="count"></span></button>
       <button type="button" data-view="statistics">Statistics</button>
     </nav>
@@ -46,6 +47,11 @@
     <button type="button" id="open-folder">Open folder</button>
     <button type="button" id="open-slideshow">Slideshow…</button>
     <button type="button" id="retry" hidden>Try failed downloads again</button>
+  </section>
+  <section class="tools for-framing" aria-label="Framing">
+    <span>These approved wallpapers do not fit your screen, and you have not checked their framing yet. You see the part that the app
+      suggests. Open one to choose another.</span>
+    <button type="button" id="frame-all" hidden></button>
   </section>
   <p id="trouble" role="status" hidden></p>
 
@@ -100,8 +106,8 @@
 
   <footer>
     <p class="keys">
-      <span><kbd>A</kbd> approve</span>
-      <span><kbd>X</kbd> reject</span>
+      <span><kbd>A</kbd> <span id="a-does">approve</span></span>
+      <span><kbd>X</kbd> <span id="x-does">reject</span></span>
       <span class="for-review"><kbd>S</kbd> skip car</span>
       <span><kbd>Space</kbd> one at a time</span>
       <span><kbd>U</kbd> undo</span>
@@ -157,8 +163,8 @@
         <span id="space-hint"><kbd>Space</kbd> full size</span>
         <span class="for-window" hidden><kbd>F11</kbd> full screen</span>
       </p>
-      <button type="button" id="preview-approve" class="approve"><kbd>↑</kbd> Approve</button>
-      <button type="button" id="preview-reject" class="reject"><kbd>↓</kbd> Reject</button>
+      <button type="button" id="preview-approve" class="approve"><kbd>↑</kbd> <span id="up-does">Approve</span></button>
+      <button type="button" id="preview-reject" class="reject"><kbd>↓</kbd> <span id="down-does">Reject</span></button>
       <button type="button" id="preview-skip"><kbd>→</kbd> <span id="preview-skip-text"></span></button>
       <button type="button" id="preview-close"><kbd>Esc</kbd> <span id="escape-does"></span></button>
     </div>
@@ -244,6 +250,8 @@
         It never changes these files. <span id="existing-found"></span></p>
       <label class="check"><input id="highest" type="checkbox"> Always download the highest resolution available</label>
       <p class="quiet">The files are larger and may be cropped more on your screen. Wallpapers that are already saved do not change.</p>
+      <label class="check"><input id="center" type="checkbox"> Center the car when a photo does not fit your screen</label>
+      <p class="quiet">Without this, Windows decides which part is cut off. In the real picture (<kbd>Space</kbd>) you can always choose another part.</p>
       <fieldset id="screen-choice">
         <label for="screen-size">Your screen’s resolution</label>
         <div class="screen">

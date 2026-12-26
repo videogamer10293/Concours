@@ -16,12 +16,13 @@ from urllib.parse import unquote, urlsplit
 from PIL import Image
 
 from . import __version__, backup, looks, slideshow, updates
+from .cars import Cars
 from .filters import is_very_white
 from .library import ALL_BRANDS, COUNTED, FOUND, Library
 from .model import ART, CAR, OWN, RENDER, THRESHOLD, Model, ModelError
 from .model_setup import ModelSetup
 from .site import DAY, NotFound, Site, SiteError
-from .sizes import USUAL_CUT, best_first, part_for, sharpness
+from .sizes import USUAL_CUT, best_first, cut_around, part_for, sharpness
 from .wsupercars import WSupercars
 
 BATCH = 24                     # wallpapers on one page
@@ -41,7 +42,7 @@ TO_CHOOSE_FROM = 60            # cars to know of on each website, so that the li
 UPDATES_AFTER = DAY            # seconds before looking for a new version of the app again...
 UPDATES_RETRY = 6 * 60 * 60    # ...or if there was no answer
 TRIES = 3
-VIEWS = ("review", "hidden", "approved", "rejected")
+VIEWS = ("review", "hidden", "approved", "framing", "rejected")
 DECISIONS = ("new", "approved", "rejected", "skipped")
 MOST_FILTERS = 20              # of the user's own
 FEWEST_DECISIONS = 10          # for a brand to be in the statistics. With fewer, its share says little
@@ -52,6 +53,7 @@ PICTURES = (".jpg", ".jpeg", ".png", ".webp", ".bmp")
 COPIES = {"approved": "Same photo as one you approved", "rejected": "Same photo as one you rejected",
           "skipped": "Same photo as one you rejected",
           "new": "Same photo as another one"}
+CUT = re.compile(r"-cut(-\d+)?$")  # how the name of a saved part ends, before .jpg
 REASONS = {"have": "You already have this one", "white": "White background", "no car": "No real car", "shape": "Not 16:9", "art": "Looks like art",
            "render": "Looks like a render"}
 
@@ -59,12 +61,15 @@ REASONS = {"have": "You already have this one", "white": "White background", "no
 class Picker:
     def __init__(self, data: Path, sites: list[Site], model: Model, default_folder: Path, home: Path | None = None,
                  runtime: Path | None = None, screens: Callable[[], list[tuple[int, int]]] = list,
-                 updater: updates.Updater | None = None):
+                 updater: updates.Updater | None = None, cars: Cars | None = None):
         """`home` is the app's folder, if it may be moved. Folders and files inside it are remembered from there.
-        `screens` finds the resolutions of this computer's screens, if it can. `updater` is for new versions of the app."""
-        self.home, self.data, self.updater = home, data, updater
+        `screens` finds the resolutions of this computer's screens, if it can. `updater` is for new versions of the app.
+        `cars` finds the car in a picture. Without it, the user or Windows chooses which part shows."""
+        self.home, self.data, self.updater, self.cars = home, data, updater, cars
         self.thumbs = data / "thumbs"
-        self.thumbs.mkdir(parents=True, exist_ok=True)
+        self.originals = data / "originals"  # whole pictures of which the user has not yet seen which part was saved
+        for folder in (self.thumbs, self.originals):
+            folder.mkdir(parents=True, exist_ok=True)
         self.sites = {site.name: site for site in sites}
         self.library = Library(data / "library.db", mixed=" ".join(site.name for site in sites if site.mixed))
         self.looks = looks.Album({wallpaper: looks.from_text(look) for wallpaper, look in self.library.looks().items()})
@@ -99,6 +104,7 @@ class Picker:
         self.screens = screens
         self.page_screen: list[int] | None = None  # the screen that the page is on, once it has told
         self._forget_guess()
+        self._tidy_originals()
         if self.library.settings().get("restored"):
             self.library.settle_in(self._folder_here, self._picture_here)
         self._set_up_sites()
@@ -193,7 +199,7 @@ class Picker:
         """The websites that the user wants to see in this list, without those that are not set up yet."""
         without = self.library.settings()["without"].get(view, [])
         return [site for site in self.sites.values()
-                if site.name not in without and (site.ready or view in ("approved", "rejected"))]
+                if site.name not in without and (site.ready or view in ("approved", "framing", "rejected"))]
 
     def _names(self, view: str) -> list[str]:
         return [site.name for site in self._chosen(view)]
@@ -203,6 +209,7 @@ class Picker:
         counts = {name: self._total(by_site, "review", name) for name in COUNTED}
         for view in ("hidden", "approved", "rejected"):  # the user can choose other websites there
             counts[view] = self._total(by_site, view, view)
+        counts["framing"] = len(self._unframed())
         found = {view: {name: self._total(by_site, view, name) for name in FOUND} for view in ("review", "hidden")}
         filtering = self._filtering(by_site)
         settings = self.library.settings()
@@ -305,14 +312,23 @@ class Picker:
         screen, settings = self.screen, self.library.settings()
         own = {one["id"]: _own_reason(one) for one in self.library.filters()}
         cards = []
-        for w in self.library.cards(view, limit, self._names(view), self.model_in_use, car):
+        only = self._unframed() if view == "framing" else ()
+        for w in self.library.cards(view, limit, self._names(view), self.model_in_use, car, only):
+            if view == "framing" and self._is_gone(w):
+                continue
             size, site = _saved_size(w) or best_first(w["sizes"], screen, settings["highest"], settings["only_wide"])[0], self.sites[w["site"]]
+            cut, centered = w["cut"], None
+            if view == "framing":  # this list is about what the app chose
+                cut, centered = None, cut
+            if cut is None and centered is None and w["middle"] and settings["center"] and (not w["file"] or view == "framing"):
+                centered = cut_around(tuple(map(float, w["middle"].split())), tuple(map(int, size.split("x"))), screen)
             cards.append({
                 "id": w["id"], "title": w["title"], "link": w["link"], "decision": w["decision"],
                 "reason": (COPIES[w["copy_of"]] if w["reason"] == "copy" else own.get(w["own"]) if w["reason"] == "own"
                            else REASONS.get(w["reason"])),
                 "car": w["car"], "opened": bool(w["opened"]), "others": w["others"], "site": site.title, "group": site.group,
-                "size": size, "small": sharpness(size, screen) < 1, "saved": bool(w["file"]), "problem": w["problem"], "cut": w["cut"],
+                "size": size, "small": sharpness(size, screen) < 1, "saved": bool(w["file"]), "problem": w["problem"], "cut": cut,
+                "centered": centered,
             })
         return cards
 
@@ -335,8 +351,112 @@ class Picker:
         size, _, data = self._best_picture(self.sites[w["photo"].partition(":")[0]], w)
         return size, data
 
+    def center(self, wallpaper: int, data: bytes, framing: bool = False) -> float | None:
+        """Which part of this full picture approving would save, or did save, unless the user chooses another one. None: all of it."""
+        w = self.library.wallpaper(wallpaper)
+        if framing and w["cut"] is not None:
+            return w["cut"]
+        return self._center(data) if w and (framing or not w["file"]) else None
+
+    # ---------- Framing: which part of a saved wallpaper shows, if it has another shape than the screen ----------
+
+    def _unframed(self) -> list[int]:
+        """Those that do not fit the screen, and of which the user has not seen yet which part shows."""
+        screen, sites = self.screen, self._names("framing")
+
+        def find():
+            return [(w["id"], w["site"]) for w in self.library.unframed()
+                    if cut_around((0.5, 0.5), tuple(map(int, (_saved_size(w) or next(iter(w["sizes"]))).split("x"))), screen) is not None]
+        return [number for number, site in self.library._remember("unframed", (self.library.db.total_changes, screen), find) if site in sites]
+
+    def _is_gone(self, w: dict) -> bool:
+        """Whether the user deleted this file, so there is nothing to frame. A whole folder that is missing may come back."""
+        file = self._find(w["file"])
+        if file.exists() or not file.parent.exists():
+            return False
+        self.library.set_framed([w["id"]])
+        return True
+
+    def _original(self, wallpaper: int) -> Path:
+        return self.originals / str(int(wallpaper))
+
+    def _tidy_originals(self) -> None:
+        """The user can still go back to a wallpaper after checking it, so these are only deleted at the next start."""
+        restored = self.library.settings().get("restored")  # then the same numbers are other wallpapers
+        needed = set() if restored else {str(w["id"]) for w in self.library.unframed()}
+        for file in self.originals.iterdir():
+            if file.name not in needed:
+                file.unlink(missing_ok=True)
+
+    def whole_picture(self, wallpaper: int) -> tuple[str, bytes]:
+        """All of a saved wallpaper, also if only a part of it was saved, and its size. That only needs the website if it is not here any more."""
+        w = self.library.wallpaper(wallpaper)
+        if not w or not w["file"]:
+            raise NotFound("This one is not saved yet.")
+        file = self._find(w["file"])
+        for place in (self._original(wallpaper), *(() if CUT.search(file.stem) else (file,))):
+            try:
+                return _saved_size(w) or next(iter(w["sizes"])), place.read_bytes()
+            except OSError:
+                pass
+        size, _, data = self._best_picture(self.sites[w["photo"].partition(":")[0]], w)
+        self._original(wallpaper).write_bytes(data)
+        return size, data
+
+    def frame(self, wallpapers: dict[int, float | None]) -> dict:
+        """The user has checked these: which part to keep of each, or None for all of it. Says which ones did not work, and why."""
+        if not all(cut is None or type(cut) in (int, float) and 0 <= cut <= 1 for cut in wallpapers.values()):
+            raise ValueError("Unknown part.")
+        failed, messages = [], {}
+        for wallpaper, cut in wallpapers.items():
+            try:
+                self._frame(wallpaper, cut)
+            except (SiteError, NotFound) as error:
+                failed.append(wallpaper)
+                messages[str(error)] = None
+            except OSError as error:
+                failed.append(wallpaper)
+                messages[f"A wallpaper could not be changed: {error.strerror}. Is it open in another program?"] = None
+        return {"failed": failed, "messages": list(messages)}
+
+    def _frame(self, wallpaper: int, cut: float | None) -> None:
+        w = self.library.wallpaper(wallpaper)
+        if not w or not w["file"] or w["was_there"]:
+            raise NotFound("This one is not saved, so there is nothing to frame.")
+        before = self._find(w["file"])
+        if w["cut"] == cut and (cut is None or self._fits(before)):
+            return self.library.set_framed([wallpaper])
+        _, whole = self.whole_picture(wallpaper)
+        if not self._original(wallpaper).exists():
+            self._original(wallpaper).write_bytes(whole)  # the user may go back to it
+        name = CUT.sub("", before.stem) + ("" if cut is None else "-cut") + before.suffix
+        data = whole if cut is None else _cut(whole, self.screen, cut)
+        if name == before.name or CUT.search(before.stem) and cut is not None:  # another part of the same picture
+            part = before.with_name(before.name + ".part")
+            part.write_bytes(data)
+            part.replace(before)
+            after, was_there = before, False
+        else:
+            after, was_there = _write(before.parent, name, data)
+        if not self.library.saved(wallpaper, self._remember(after), was_there, cut):
+            if not was_there:
+                after.unlink(missing_ok=True)
+            return
+        self.library.set_framed([wallpaper])
+        if after != before:
+            before.unlink(missing_ok=True)
+
+    def _fits(self, file: Path) -> bool:
+        with Image.open(file) as picture:  # the screen may be another one than when this was saved
+            return cut_around((0.5, 0.5), picture.size, self.screen) is None
+
+    def unframe(self, wallpapers: list[int]) -> None:
+        """Put these back in the list of those to check."""
+        self.library.set_framed(wallpapers, False)
+
     def set_cut(self, wallpaper: int, cut: float | None) -> None:
-        """Which part to keep of a picture with another shape than the screen. None: the whole file, and Windows cuts it."""
+        """The user has seen the whole picture. Which part to keep of a picture with another shape than the screen. None: the one with the car in the middle,
+        or else the whole file, and Windows cuts it."""
         if cut is not None and not (type(cut) in (int, float) and 0 <= cut <= 1):
             raise ValueError("Unknown part.")
         if not self.library.set_cut(wallpaper, cut):
@@ -405,6 +525,8 @@ class Picker:
         """Record decisions and delete files that are no longer approved. Returns messages about files that stay."""
         messages = []
         self.decided.extend(time.monotonic() for decision in decisions.values() if decision != "new")
+        for wallpaper in decisions:
+            self._original(wallpaper).unlink(missing_ok=True)
         for file, was_there in self.library.decide(decisions):
             if was_there:
                 messages.append(f"{self._find(file)} was already in the folder before you approved it, so it was not deleted.")
@@ -419,7 +541,7 @@ class Picker:
     def change_settings(self, changes: dict) -> None:
         """Check and store settings. Raises ValueError with a message for the user."""
         for name, value in changes.items():
-            if name in ("hide_white", "hide_renders", "only_photos", "only_wide", "highest", "likely_first", "updates"):
+            if name in ("hide_white", "hide_renders", "only_photos", "only_wide", "highest", "center", "likely_first", "updates"):
                 valid = isinstance(value, bool)
             elif name == "without":  # {list: [websites to leave out of it]}, only for the lists that change
                 valid = (isinstance(value, dict) and set(value) <= set(VIEWS)
@@ -578,7 +700,7 @@ class Picker:
 
     def check(self) -> bool:
         """Compare a new thumbnail with the earlier ones, or else ask the model about one."""
-        return self._recognise_one() or self._score_one()
+        return self._recognise_one() or self._score_one() or self._find_some()
 
     def load(self, site: Site) -> bool:
         """Do the next useful thing with a website, at most one request. False if there is nothing to do."""
@@ -623,13 +745,50 @@ class Picker:
             look = looks.fingerprint(picture) if picture else []
             same = next((other for other in self.looks.like(look) if other != number and self._is_same(
                 picture, look, self._thumbnail_picture(other), self.looks.looks[other])), None)
-            have = None
+            middle, have = self._middle(picture), None
             if same is None:
                 have = next((other for other in self.existing.like(look) if self._is_same(
                     picture, look, _open_small(self._find(self.library.existing_path(other))), self.existing.looks[other])), None)
                 self.looks.add(number, look)
+            if middle is not None:
+                self.library.set_middles({number: middle})
             self.library.set_look(number, looks.to_text(look), same, have)
             return True
+
+    def _find_some(self) -> bool:
+        """Find the car in thumbnails from before the app did that. A few at once, because everything is counted again after each time."""
+        wallpapers = self.library.without_middle(5) if self._centers else []
+        middles = {number: self._middle(self._thumbnail_picture(number)) for number in wallpapers}
+        if not middles or None in middles.values():
+            return False
+        self.library.set_middles(middles)
+        return True
+
+    @property
+    def _centers(self) -> bool:
+        return bool(self.cars and not self.cars.broken and self.library.settings()["center"])
+
+    def _middle(self, picture: Image.Image | None) -> str | None:
+        """Where the middle of the car is, in the words of the library. None if the app cannot or need not find it."""
+        if not self._centers:
+            return None
+        car = self.cars.find(picture) if picture else None
+        if self.cars.broken:
+            return None
+        return f"{(car[0] + car[2]) / 2:.4f} {(car[1] + car[3]) / 2:.4f}" if car else ""
+
+    def _center(self, data: bytes) -> float | None:
+        """The part of a full picture that has the car in the middle. None if it fits the screen or there is no car."""
+        try:
+            with Image.open(io.BytesIO(data)) as picture:
+                size = picture.size
+                if cut_around((0.5, 0.5), size, self.screen) is None:
+                    return None
+                picture.draft("RGB", (800, 800))  # for a JPEG, much faster than decoding all of it
+                middle = self._middle(picture)
+        except (OSError, SyntaxError, Image.DecompressionBombError):
+            return None
+        return cut_around(tuple(map(float, middle.split())), size, self.screen) if middle else None
 
     def _is_same(self, one: Image.Image, look: list[int], other: Image.Image | None, look_other: list[int]) -> bool:
         return other is not None and looks.is_same(one, look, other, look_other)
@@ -835,8 +994,11 @@ class Picker:
         try:
             _, address, data = self._best_picture(site, wallpaper)
             name = _file_name(address)
-            if wallpaper["cut"] is not None:
-                name, data = f"{Path(name).stem}-cut{Path(name).suffix}", _cut(data, self.screen, wallpaper["cut"])
+            cut = self._center(data) if wallpaper["cut"] is None else wallpaper["cut"]
+            if cut is not None:
+                if not wallpaper["framed"]:  # so that the user can still choose another part
+                    self._original(wallpaper["id"]).write_bytes(data)
+                name, data = f"{Path(name).stem}-cut{Path(name).suffix}", _cut(data, self.screen, cut)
         except NotFound as error:
             self.library.not_saved(wallpaper["id"], str(error))
             return True
@@ -849,7 +1011,7 @@ class Picker:
         except OSError as error:
             self.library.not_saved(wallpaper["id"], f"Could not write to {self.folder}: {error.strerror}.")
             return True
-        if not self.library.saved(wallpaper["id"], self._remember(file), was_there) and not was_there:
+        if not self.library.saved(wallpaper["id"], self._remember(file), was_there, cut) and not was_there:
             file.unlink()
         return True
 
@@ -902,7 +1064,7 @@ def _open_small(file: Path) -> Image.Image | None:
 
 
 def _cut(data: bytes, screen: tuple[int, int], cut: float) -> bytes:
-    """The part of the picture that the user chose, in the shape of the screen. It is as sharp as before, only smaller."""
+    """This part of the picture, in the shape of the screen. It is as sharp as before, only smaller."""
     picture = _open(data)
     part = part_for(picture.size, screen, cut)
     if part == (0, 0, *picture.size):
@@ -919,7 +1081,7 @@ def _saved_size(wallpaper: dict) -> str | None:
         return None
     saved = Path(wallpaper["file"]).stem
     sizes = {Path(_file_name(address)).stem: size for size, address in wallpaper["sizes"].items()}
-    return sizes.get(saved) or sizes.get(re.sub(r"(-cut)?(-\d+)?$", "", saved))  # without the number of a second copy
+    return sizes.get(saved) or sizes.get(CUT.sub("", saved)) or sizes.get(re.sub(r"-\d+$", "", saved))  # without the number of a second copy
 
 
 def _file_name(address: str) -> str:

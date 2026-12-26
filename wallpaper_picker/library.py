@@ -25,6 +25,7 @@ DEFAULTS = {"brands": [],             # to show only these. Empty: all
             "hide_white": True, "hide_renders": False,
             "only_wide": False,       # only photos that the website has in 16:9
             "highest": False,
+            "center": True,           # the car, in pictures with another shape than the screen
             "only_photos": None,      # for websites that also have art. None: not until there is a model
             "without": {},            # websites that the user does not want to see, for each list
             "alphacoders_key": None,
@@ -40,7 +41,7 @@ ENOUGH_APPROVALS = 3
 DOUBT = 10             # a brand or website is judged as if it had this many more decisions like all others
 MOST_LIFT = {"brand": 4.0, "site": 2.0}  # the most that this can multiply or divide the chance to come early
 
-VERSION = 4  # of the tables below
+VERSION = 5  # of the tables below
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS brands(id INTEGER PRIMARY KEY, name TEXT NOT NULL);
@@ -78,7 +79,9 @@ CREATE TABLE IF NOT EXISTS wallpapers(
     art REAL,                               -- and is it art? These two only for websites that have such pictures
     decision TEXT NOT NULL DEFAULT 'new',   -- new, approved, rejected, or skipped for the whole car
     decided REAL,
-    cut REAL,                               -- where the user put the part that fits the screen: 0 top or left, 1 bottom or right
+    cut REAL,                               -- where the part is that fits the screen: 0 top or left, 1 bottom or right
+    framed INTEGER NOT NULL DEFAULT 0,      -- 1 once the user has seen or chosen that part. Until then the app chose it
+    middle TEXT,                            -- of the car in the thumbnail, see cars.py: "0.5 0.61", "" if there is none, or not looked for yet
     file TEXT,                              -- where the approved wallpaper was saved
     was_there INTEGER NOT NULL DEFAULT 0,   -- 1 if the user already had that file, so it is not the app's to delete
     problem TEXT                            -- why it could not be saved
@@ -87,6 +90,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS wallpapers_by_photo ON wallpapers(photo);
 CREATE INDEX IF NOT EXISTS wallpapers_by_car ON wallpapers(car);
 CREATE INDEX IF NOT EXISTS wallpapers_by_decision ON wallpapers(decision, decided);
 CREATE INDEX IF NOT EXISTS wallpapers_without_look ON wallpapers(id) WHERE thumb = 1 AND look IS NULL;
+CREATE INDEX IF NOT EXISTS wallpapers_without_middle ON wallpapers(id) WHERE thumb = 1 AND middle IS NULL;
 -- Pictures that the user already has, to recognise them on the websites. What was recognised stays set aside if the file is deleted.
 CREATE TABLE IF NOT EXISTS existing(
     id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, size INTEGER NOT NULL, modified INTEGER NOT NULL,
@@ -394,6 +398,15 @@ class Library:
         return _wallpaper(self._one("SELECT * FROM wallpapers WHERE thumb = 1 AND look IS NULL "
                                     "ORDER BY decision = 'new', id LIMIT 1"))
 
+    def without_middle(self, limit: int) -> list[int]:
+        """Some of which it is not known yet where the car is. Those that are still to be decided about go first."""
+        return [row["id"] for row in self._all("SELECT id FROM wallpapers WHERE thumb = 1 AND middle IS NULL "
+                                               "ORDER BY decision != 'new', id LIMIT ?", (limit,))]
+
+    def set_middles(self, middles: dict[int, str]) -> None:
+        with self.lock, self.db:
+            self.db.executemany("UPDATE wallpapers SET middle = ? WHERE id = ?", [(middle, number) for number, middle in middles.items()])
+
     def looks(self) -> dict[int, str]:
         """The fingerprints to compare a new photo with. Copies are left out: they match the one that came first."""
         return {row["id"]: row["look"] for row in self._all(
@@ -415,11 +428,21 @@ class Library:
     def not_saved(self, wallpaper: int, problem: str) -> None:
         self._update(wallpaper, problem=problem)
 
-    def saved(self, wallpaper: int, file: str, was_there: bool) -> bool:
-        """Remember the saved file. False if the user changed their mind while it was downloading."""
+    def saved(self, wallpaper: int, file: str, was_there: bool, cut: float | None = None) -> bool:
+        """Remember the saved file, and which part of the picture it is. False if the user changed their mind while it was downloading."""
         with self.lock, self.db:
-            return self.db.execute("UPDATE wallpapers SET file = ?, was_there = ? WHERE id = ? AND decision = 'approved'",
-                                   (file, was_there, wallpaper)).rowcount == 1
+            return self.db.execute("UPDATE wallpapers SET file = ?, was_there = ?, cut = ? WHERE id = ? AND decision = 'approved'",
+                                   (file, was_there, cut, wallpaper)).rowcount == 1
+
+    def unframed(self) -> list[dict]:
+        """Saved wallpapers of which the user has not seen which part shows. Files that the user had before are left alone."""
+        return [_wallpaper(row) for row in self._all(
+            "SELECT w.id, w.file, w.sizes, c.site FROM wallpapers w JOIN cars c ON c.id = w.car "
+            "WHERE w.decision = 'approved' AND w.file IS NOT NULL AND NOT w.was_there AND NOT w.framed")]
+
+    def set_framed(self, wallpapers: list[int], framed: bool = True) -> None:
+        with self.lock, self.db:
+            self.db.executemany("UPDATE wallpapers SET framed = ? WHERE id = ?", [(framed, number) for number in wallpapers])
 
     def retry_saving(self) -> None:
         with self.lock, self.db:
@@ -470,8 +493,9 @@ class Library:
     def wallpaper(self, wallpaper: int) -> dict | None:
         return _wallpaper(self._one("SELECT * FROM wallpapers WHERE id = ?", (wallpaper,)))
 
-    def cards(self, view: str, limit: int, sites: list[str], model_in_use: bool = False, car: int | None = None) -> list[dict]:
-        """`car`: only its photos, also those that are not in turn."""
+    def cards(self, view: str, limit: int, sites: list[str], model_in_use: bool = False, car: int | None = None,
+              only: list[int] = ()) -> list[dict]:
+        """`car`: only its photos, also those that are not in turn. `only`: for the framing list, which these are."""
         if view in ("review", "hidden"):
             condition = "t.undecided AND t.set_aside" if view == "hidden" else "t.in_turn AND t.scored"
             if car:
@@ -481,7 +505,7 @@ class Library:
                 FROM turns t JOIN cars c ON c.id = t.car WHERE {condition} AND {_one_of(sites)} {TAKING_TURNS} LIMIT :limit)"""
             order = "w.decided IS NOT NULL DESC, chosen.turn, c.site"
         else:
-            decisions = "('approved')" if view == "approved" else "('rejected', 'skipped')"
+            decisions = {"approved": "('approved')", "framing": f"('approved') AND w.id IN ({_numbers(only)})"}.get(view, "('rejected', 'skipped')")
             chosen = f"""WITH chosen AS (
                 SELECT w.id, 0 AS opened, NULL AS reason, NULL AS own
                 FROM wallpapers w JOIN cars c ON c.id = w.car WHERE w.decision IN {decisions} AND {_one_of(sites)}
@@ -573,16 +597,17 @@ class Library:
                 if now["file"]:
                     dropped.append((now["file"], bool(now["was_there"])))
                 self.db.execute(
-                    "UPDATE wallpapers SET decision = ?, decided = ?, file = NULL, problem = NULL WHERE id = ?",
+                    "UPDATE wallpapers SET decision = ?, decided = ?, file = NULL, problem = NULL, "
+                    "cut = CASE WHEN framed THEN cut END WHERE id = ?",
                     (decision, time.time(), wallpaper))
                 if decision != "new" and now["same_as"]:
                     self._comes_first(wallpaper, now["same_as"])
         return dropped
 
     def set_cut(self, wallpaper: int, cut: float | None) -> bool:
-        """Which part of the picture to keep. False if it is approved already, because then it may be saved."""
+        """The user has seen the whole picture, and which part of it to keep. False if it is approved already, because then it may be saved."""
         with self.lock, self.db:
-            return bool(self.db.execute("UPDATE wallpapers SET cut = ? WHERE id = ? AND decision != 'approved'", (cut, wallpaper)).rowcount)
+            return bool(self.db.execute("UPDATE wallpapers SET cut = ?, framed = 1 WHERE id = ? AND decision != 'approved'", (cut, wallpaper)).rowcount)
 
     # ---------- Backup ----------
 
@@ -651,7 +676,11 @@ def _upgrade(db: sqlite3.Connection, path: Path) -> None:
                 db.execute("INSERT OR REPLACE INTO settings VALUES ('brands', ?)", (f"[{brand[0]}]",))
             db.execute("DELETE FROM settings WHERE name = 'brand'")
             db.execute(NAMED_IN_TITLE)
-        db.execute("ALTER TABLE wallpapers ADD COLUMN cut REAL")  # version 4
+        if version < 4:
+            db.execute("ALTER TABLE wallpapers ADD COLUMN cut REAL")
+        db.execute("ALTER TABLE wallpapers ADD COLUMN middle TEXT")  # version 5
+        db.execute("ALTER TABLE wallpapers ADD COLUMN framed INTEGER NOT NULL DEFAULT 0")
+        db.execute("UPDATE wallpapers SET framed = 1 WHERE cut IS NOT NULL")
         db.execute(f"PRAGMA user_version = {VERSION}")
 
 

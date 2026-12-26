@@ -67,6 +67,7 @@ class FakeSession:
         self.asked = []
         self.broken = {}  # part of an address -> status code to answer with
         self.answer_headers = {}
+        self.real_sizes = False  # whether the large pictures are as large as they should be
 
     def count(self, part) -> int:
         return sum(part in url for url in self.asked)
@@ -95,6 +96,9 @@ class FakeSession:
                     body = white_photo(number, position)
                 elif position in found["copies"]:  # the same photo, but not the same file
                     body = photo(*found["copies"][position], size=(300, 188), quality=70)
+                elif self.real_sizes and "/wallpapers-" in url:
+                    height = int(url.rsplit("-", 1)[1].split(".")[0])
+                    body = photo(number, position, size=next(size for size in (tuple(map(int, one.split("x"))) for one in found["sizes"]) if size[1] == height))
                 else:
                     body = photo(number, position)
         reply = requests.Response()

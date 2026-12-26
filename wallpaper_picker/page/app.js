@@ -2,6 +2,7 @@
 
 const $ = (id) => document.getElementById(id);
 const inList = () => view !== "model" && view !== "statistics"; // these two are pages of their own, without wallpapers
+const inFraming = () => view === "framing"; // saved wallpapers of which the user has not seen yet which part shows
 const inPages = () => view === "review" || view === "hidden"; // worked through one page at a time
 
 let view = "review";
@@ -15,7 +16,7 @@ let focusFirst = false;
 let changes = 0;     // goes up with every decision, so lists fetched before it can be ignored
 let screenTold = false;
 let sending = Promise.resolve(); // decisions reach the app in the order they were made
-const undoable = []; // earlier decisions, newest last: [{id: decision, ...}, ...]
+const undoable = []; // earlier decisions, newest last: [{id: decision, ...}, ...], or {framed: [id, ...]}
 const galleries = new Map(); // car: {coming, rest}, how many of its photos are still on their way, for the full-screen view
 let waiting = false; // its middle is empty until the next photo of the car is there
 const NEXT_CARS = 4; // whose first photos the app gets ready meanwhile
@@ -256,6 +257,7 @@ async function send(decisions) {
 
 async function decideCurrent(decision) {
   if (!cards.length) return;
+  if (inFraming()) return decision === "approved" ? frameCurrent() : removeCurrent();
   if (waiting) return decision === "skipped" ? skipRest() : say(`One moment: the next photo of this ${cards[current].data.group} is loading.`);
   closeFull();
   const card = cards[current];
@@ -266,6 +268,91 @@ async function decideCurrent(decision) {
   if (decision === "skipped") leaveOut([card]);
   goOn(decision !== "skipped");
   await decided;
+}
+
+// ---------- Framing ----------
+
+/** The part of each of these is fine, or is the one that the user has just chosen. The app saves it like that. */
+async function frame(targets) {
+  if (!targets.length) return;
+  const parts = Object.fromEntries(targets.map(({ data }) => [data.id, data.cut ?? data.centered]));
+  for (const card of targets) {
+    card.data.cut = parts[card.data.id];
+    setFramed(card, true);
+  }
+  const done = { framed: targets.map(({ data }) => data.id) };
+  undoable.push(done);
+  changes += 1;
+  const sent = sending.then(() => ask("/api/frame", { frames: parts }));
+  sending = sent.catch(() => {});
+  try {
+    const { failed, messages } = await sent;
+    for (const card of targets) if (failed.includes(card.data.id)) setFramed(card, false);
+    done.framed = done.framed.filter((id) => !failed.includes(id));
+    if (messages.length) say(messages.join(" "));
+  } catch (error) {
+    for (const card of targets) setFramed(card, false);
+    done.framed = [];
+    throw error;
+  } finally {
+    if (!done.framed.length) undoable.splice(undoable.indexOf(done), 1);
+    changes += 1;
+  }
+  update();
+}
+
+function setFramed(card, framed) {
+  card.data.framed = framed;
+  aim(card.node.querySelector("img"), card.data);
+  paintCard(card);
+}
+
+async function frameCurrent() {
+  const card = cards[current];
+  if (card.data.decision !== "approved") return say("You removed this one. Press U to undo that.");
+  if (fullOf === card.data.id && shapes()) [card.data.cut, card.data.centered] = [cut, centered]; // as it is on the screen
+  letGo();
+  const framed = frame([card]);
+  toNextUnframed();
+  await framed;
+}
+
+async function removeCurrent() {
+  const removed = decide([cards[current]], "rejected");
+  letGo();
+  toNextUnframed();
+  await removed;
+}
+
+/** Close the picture without keeping where its part was moved to. */
+function letGo() {
+  cut = cards[current].data.cut;
+  closeFull();
+}
+
+function toNextUnframed() {
+  const left = ({ data }) => data.decision === "approved" && !data.framed;
+  const later = cards.findIndex((card, index) => index > current && left(card));
+  const next = later >= 0 ? later : cards.findIndex(left);
+  if (next >= 0) return moveTo(next);
+  if ($("preview").open) $("preview").close();
+  say(app.counts.framing > cards.length ? "Those were the ones on this page." : "That was the last one to check.");
+}
+
+async function frameAll() {
+  await frame(cards.filter(({ data }) => data.decision === "approved" && !data.framed));
+  emptyPage();
+}
+
+async function unframe(ids) {
+  await sending;
+  await ask("/api/frame", { back: ids });
+  changes += 1;
+  const index = cards.findIndex(({ data }) => ids.includes(data.id));
+  for (const card of cards) if (ids.includes(card.data.id)) setFramed(card, false);
+  if (inFraming() && index >= 0) moveTo(index);
+  else if (inFraming()) emptyPage();
+  say(ids.length === 1 ? "Undone. It is under Framing again." : `Undone. ${ids.length} wallpapers are under Framing again.`);
 }
 
 /** Take the undecided photos of skipped cars off the page. The app no longer lists them either. */
@@ -293,6 +380,7 @@ async function skipOthers() {
 async function undo() {
   const last = undoable.pop();
   if (!last) return say("There is nothing to undo.");
+  if (last.framed) return unframe(last.framed);
   galleries.clear(); // a car that was skipped may have more photos again
   const sent = send(last);
   const index = cards.findIndex(({ data }) => data.id in last);
@@ -330,6 +418,13 @@ function emptyPage() {
   update();
 }
 
+/** Have a thumbnail show the part that the desktop would show. */
+function aim(image, { cut, centered, size }) {
+  const [width, height] = size.split("x"), [across, down] = app.settings.screen;
+  const part = 100 * (cut ?? centered ?? app.usual_cut[width / height < across / down ? "tall" : "wide"]);
+  image.style.objectPosition = `${part}% ${part}%`; // only the side that is too long for its frame moves
+}
+
 function show(name) {
   view = name;
   listed = 60;
@@ -351,6 +446,7 @@ function addCard(data, index = cards.length) {
   paintSize(node.querySelector(".size"), data);
   const image = node.querySelector("img");
   image.src = `/thumb/${data.id}`;
+  aim(image, data);
   image.addEventListener("click", () => { here(); openPreview(); });
   for (const [name, decision] of [["approve", "approved"], ["reject", "rejected"], ["skip", "skipped"]]) {
     node.querySelector(`.${name}`).addEventListener("click", () => act(async () => { here(); await decideCurrent(decision); }));
@@ -377,6 +473,7 @@ const capital = (text) => text[0].toUpperCase() + text.slice(1);
 function outcome({ data }) {
   if (data.decision === "rejected") return "Rejected";
   if (data.decision === "skipped") return data.group === "photo" ? "Skipped" : `${capital(data.group)} skipped`;
+  if (inFraming()) return data.framed ? "Checked" : data.centered === null && app.settings.center ? "No car found" : "";
   if (data.decision === "approved") return data.problem ? "Not saved" : data.saved ? "Saved" : "Saving…";
   return data.reason || "";
 }
@@ -397,6 +494,8 @@ function paintCard(card) {
   node.querySelector(".skip").hidden = !inPages() || !data.others;
   node.querySelector(".skip").textContent = `Skip ${data.group}`;
   node.querySelector(".skip").title = `Show nothing more of this ${data.group}`;
+  node.querySelector(".approve").textContent = inFraming() ? "Looks good" : "Approve";
+  node.classList.toggle("framed", Boolean(data.framed));
   node.querySelector(".reject").textContent = data.decision === "approved" ? "Remove" : "Reject";
   node.setAttribute("aria-label", [data.title, text || "Not decided"].join(". "));
 }
@@ -485,6 +584,11 @@ function paint() {
     : undecided === cards.length ? `Reject all ${undecided} and go on` : `Reject the other ${undecided} and go on`;
   for (const hint of document.querySelectorAll(".for-window")) hint.hidden = !app.window;
   const cars = view === "review" ? undecidedCars().length : 0;
+  const unframed = inFraming() ? cards.filter(({ data }) => data.decision === "approved" && !data.framed).length : 0;
+  $("frame-all").hidden = !unframed;
+  $("frame-all").textContent = unframed === 1 ? "This one looks good" : `All ${unframed} on this page look good`;
+  $("a-does").textContent = inFraming() ? "looks good" : "approve";
+  $("x-does").textContent = inFraming() ? "remove" : "reject";
   $("skip-others").hidden = !cars;
   $("skip-others").textContent = cars === 1 ? "Skip the one left" : undecided === cards.length ? `Skip all ${cars}` : `Skip the other ${cars}`;
   paintFiltering();
@@ -563,6 +667,7 @@ function paintEnd() {
     text = {
       hidden: "Nothing has been filtered out here.",
       approved: "Nothing approved yet.",
+      framing: "Nothing to check. Approved wallpapers that do not fit your screen show up here, unless you already saw their framing with Space.",
       rejected: "Nothing rejected yet.",
     }[view];
   } else if (!inPages() && counts[view] > cards.length) {
@@ -632,6 +737,7 @@ function openPreview() {
 function paintPreview() {
   $("roll").focus(); // with the focus on a button, Space would press it instead of closing the view
   paintRoll();
+  if (inFraming() && cards[current] && fullOf !== cards[current].data.id) act(openFull); // here it is about the whole picture
 }
 
 /** Where the thumbnails end that may be in sight. A new car only shows below the last photo of the one before it. */
@@ -681,17 +787,19 @@ function paintRoll() {
     node.dataset.decision = one.data.decision;
     node.querySelector(".tag").textContent = outcome(one);
     paintSize(node.querySelector(".resolution"), one.data);
+    aim(node.querySelector("img"), one.data);
   }
   turnedTo = current;
   const loadingBelow = !waiting && endOfSight() === current + 1 && moreToCome() && galleries.has(card.data.car);
   $("coming").hidden = !waiting && !loadingBelow;
   $("coming").dataset.place = waiting ? 0 : 1;
   $("coming").textContent = waiting ? `Loading the next photo of this ${card.data.group}…` : "Loading…";
-  const text = waiting ? card.data.title : [card.data.title, card.data.size.replace("x", " × "), outcome(card) || "Not decided",
+  const text = waiting ? card.data.title : [card.data.title, card.data.size.replace("x", " × "), outcome(card) || (inFraming() ? "Not checked yet" : "Not decided"),
     inPages() && card.data.others ? `${card.data.others} more of this ${card.data.group}` : "",
     websites(view).length > 1 ? card.data.site : ""].filter(Boolean).join(" · ");
   if ($("preview-title").textContent !== text) $("preview-title").textContent = $("preview-title").title = text;
-  $("preview-skip-text").textContent = canSkip() ? (card.data.group === "photo" ? "Skip" : `Skip ${card.data.group}`) : "Forward";
+  if (inFraming()) $("preview-skip-text").textContent = "Later";
+  else $("preview-skip-text").textContent = canSkip() ? (card.data.group === "photo" ? "Skip" : `Skip ${card.data.group}`) : "Forward";
 }
 
 // How large the photo in the middle is. The app remembers it. style.css makes the others smaller to leave room for it.
@@ -736,25 +844,27 @@ function skipOrForward() {
 
 // Space shows the picture that would be downloaded, until the user decides about it or goes back with Space or Escape.
 let fullOf = null; // the wallpaper that is shown like this
-let cut = null; // where the part is that fits the screen: 0 top or left, 1 bottom or right. null: where Windows puts it
+let cut = null; // where the user put the part that fits the screen: 0 top or left, 1 bottom or right. null: nowhere, so it is
+let centered = null; // where the car is in the middle, or if this is null as well, where Windows puts it
 
 async function openFull() {
   if (waiting) return;
   const { data } = cards[current];
-  if (fullOf === data.id) return closeFull();
+  if (fullOf === data.id) return goBack();
   fullOf = data.id;
-  cut = data.cut;
+  [cut, centered] = [data.cut, null];
   $("full").hidden = false;
   $("preview").classList.add("full", "loading");
   $("full-picture").src = `/thumb/${data.id}`; // until the real one is there
   $("full-status").textContent = `Loading ${data.size.replace("x", " × ")}…`;
   paintKeys();
   try {
-    const { size } = await ask("/api/full", { id: data.id });
+    const { size, centered: found } = await ask("/api/full", { id: data.id, framing: inFraming() });
     const picture = new Image();
-    picture.src = `/full/${data.id}`;
+    picture.src = `/${inFraming() ? "whole" : "full"}/${data.id}`;
     await picture.decode();
     if (fullOf !== data.id) return; // the user went on
+    centered = found;
     $("full-picture").src = picture.src;
     $("full-status").dataset.size = size.replace("x", " × ");
     $("preview").classList.remove("loading");
@@ -776,14 +886,14 @@ function shapes() {
   const scale = Math.min(picture.clientWidth / width, picture.clientHeight / height);
   return { tall, share, scale, width, height, left: (picture.clientWidth - width * scale) / 2, top: (picture.clientHeight - height * scale) / 2 };
 }
-const usualCut = ({ tall }) => app.usual_cut[tall ? "tall" : "wide"];
+const usualCut = ({ tall }) => centered ?? app.usual_cut[tall ? "tall" : "wide"];
 const cutsOff = (shape) => shape && shape.share < 0.995;
 
 /** Darken what the screen would not show. */
 function paintCut() {
   const shape = shapes();
   $("shown").hidden = !cutsOff(shape);
-  const movable = cutsOff(shape) && cards[current]?.data.decision !== "approved";
+  const movable = cutsOff(shape) && (inFraming() || cards[current]?.data.decision !== "approved");
   $("full").classList.toggle("movable", movable);
   if (!shape) return;
   const text = [$("full-status").dataset.size];
@@ -794,17 +904,17 @@ function paintCut() {
       left: `${left + (tall ? 0 : start * width * scale)}px`, top: `${top + (tall ? start * height * scale : 0)}px`,
       width: `${width * scale * (tall ? 1 : share)}px`, height: `${height * scale * (tall ? share : 1)}px`,
     });
-    text.push(`${Math.round(100 * (1 - share))}% of the ${tall ? "height" : "width"} does not fit your screen`);
-    if (movable) text.push(`drag it or press Shift + ${tall ? "↑ ↓" : "← →"} to choose the part`);
+    text.push(`${Math.round(100 * (1 - share))}% of the ${tall ? "height" : "width"} does not fit your screen${cut !== null ? "" : centered !== null ? ", so the car is centered" : inFraming() && app.settings.center ? ", and no car was found" : ""}`);
+    if (movable) text.push(`drag it or press Shift + ${tall ? "↑ ↓" : "← →"} to choose the part${inFraming() ? ", and ↑ when it looks good" : ""}`);
   }
   $("full-status").textContent = text.join(" · ");
 }
 
-/** `by`: how far to move, as a share of what is cut off. It stops for a moment where Windows would put it. */
+/** `by`: how far to move, as a share of what is cut off. It stops for a moment where it would be otherwise. */
 function moveCut(by) {
   const shape = shapes();
   if (!cutsOff(shape)) return;
-  if (cards[current].data.decision === "approved") return say("This one is approved already. Undo that first, and then choose the part to keep.");
+  if (!inFraming() && cards[current].data.decision === "approved") return say("This one is approved already. Undo that first, and then choose the part to keep.");
   const usual = usualCut(shape), before = cut ?? usual;
   const now = Math.min(Math.max(before + by, 0), 1);
   cut = Math.abs(now - usual) < 0.001 || (before - usual) * (now - usual) < 0 ? null : now;
@@ -820,8 +930,15 @@ function cutWithKey(key) {
 /** Tell the app before a decision about the same wallpaper gets there. */
 function keepCut(id) {
   const card = cards.find(({ data }) => data.id === id);
-  if (!card || (card.data.cut ?? null) === cut || card.data.decision === "approved") return;
+  const moved = card && (card.data.cut ?? null) !== cut;
+  if (inFraming()) { // the user chose another part and went on, or closed the picture
+    if (!moved) return;
+    [card.data.cut, card.data.centered] = [cut, centered];
+    return act(() => frame([card]));
+  }
+  if (!card || card.data.decision === "approved" || !(moved || cutsOff(shapes()))) return; // also if the user has only seen it
   card.data.cut = cut;
+  aim(card.node.querySelector("img"), card.data);
   changes += 1;
   const sent = sending.then(() => ask("/api/cut", { id, cut: card.data.cut }));
   sending = sent.catch(() => {});
@@ -848,7 +965,7 @@ $("full").addEventListener("pointermove", (event) => {
 });
 for (const end of ["pointerup", "pointercancel"]) {
   $("full").addEventListener(end, () => {
-    if (end === "pointerup" && drag && !drag.moved) closeFull();
+    if (end === "pointerup" && drag && !drag.moved && !inFraming()) closeFull();
     drag = null;
     $("full").classList.remove("moving");
   });
@@ -868,11 +985,13 @@ function closeFull() {
 }
 
 function paintKeys() {
-  $("space-hint").hidden = $("zoom-hint").hidden = fullOf !== null;
-  $("escape-does").textContent = fullOf === null ? "Close" : "Back";
+  $("space-hint").hidden = $("zoom-hint").hidden = fullOf !== null || inFraming();
+  $("escape-does").textContent = fullOf === null || inFraming() ? "Close" : "Back";
+  $("up-does").textContent = inFraming() ? "Looks good" : "Approve";
+  $("down-does").textContent = inFraming() ? "Remove" : "Reject";
 }
 
-const goBack = () => (fullOf === null ? $("preview").close() : closeFull());
+const goBack = () => (fullOf === null || inFraming() ? $("preview").close() : closeFull());
 $("preview").addEventListener("cancel", (event) => { // Escape, if it did not come as a key
   event.preventDefault();
   goBack();
@@ -1155,6 +1274,7 @@ async function openSettings(field) {
   $("existing-input").value = app.settings.existing;
   paintExisting();
   $("highest").checked = app.settings.highest;
+  $("center").checked = app.settings.center;
   $("updates").checked = app.settings.updates;
   $("screen-automatic").textContent = `Automatic (${app.screen.largest.join(" × ")})`;
   $("screen-size").value = app.screen.chosen ? app.settings.screen.join("x") : "automatic";
@@ -1200,7 +1320,7 @@ $("settings-cancel").addEventListener("click", () => $("settings").close());
 $("settings-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   try {
-    const changes = { folder: $("folder-input").value.trim(), existing: $("existing-input").value.trim() || null, highest: $("highest").checked, updates: $("updates").checked };
+    const changes = { folder: $("folder-input").value.trim(), existing: $("existing-input").value.trim() || null, highest: $("highest").checked, center: $("center").checked, updates: $("updates").checked };
     if (!changes.highest) changes.screen = $("screen-size").value === "automatic" ? null : [Number($("screen-width").value), Number($("screen-height").value)];
     const key = $("alphacoders-key").value.trim();
     if (key || removeKey) changes.alphacoders_key = key || null;
@@ -1326,6 +1446,7 @@ async function act(action) {
 for (const button of $("views").children) button.addEventListener("click", () => show(button.dataset.view));
 $("next").addEventListener("click", () => act(nextPage));
 $("skip-others").addEventListener("click", () => act(skipOthers));
+$("frame-all").addEventListener("click", () => act(frameAll));
 for (const [id, name] of [["hide-white", "hide_white"], ["only-wide", "only_wide"], ["hide-renders", "hide_renders"], ["only-photos", "only_photos"], ["likely-first", "likely_first"]]) {
   $(id).addEventListener("change", (event) => {
     event.target.blur(); // so that Space opens the full-screen view again

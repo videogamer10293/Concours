@@ -119,7 +119,7 @@ class TheLocalServer(unittest.TestCase):
 
     def test_serves_the_picture_that_would_be_downloaded(self):
         (card,) = self.get("/api/cards?view=review&limit=5").json()
-        self.assertEqual(self.post("/api/full", {"id": card["id"]}).json(), {"size": card["size"]})
+        self.assertEqual(self.post("/api/full", {"id": card["id"]}).json(), {"size": card["size"], "centered": None})
         reply = self.get(f"/full/{card['id']}")
         self.assertEqual((reply.status_code, reply.headers["Content-Type"]), (200, "image/jpeg"))
         for wrong in (999, "1", None, True):

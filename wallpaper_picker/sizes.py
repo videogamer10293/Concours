@@ -6,6 +6,7 @@ from __future__ import annotations
 # Where Windows cuts a picture that has another shape than the screen, as measured: 0 is all at the end, 1 all at the start.
 # It centers a wide one, but of a tall one it takes twice as much from the bottom as from the top.
 USUAL_CUT = {"tall": 1 / 3, "wide": 1 / 2}
+NOTHING_CUT = 0.995  # a picture of which this much shows counts as one that fits the screen
 NEARLY = 0.01  # a picture that is 1% wider or taller than 16:9 still counts, because of sizes such as 1366x768
 
 
@@ -43,6 +44,16 @@ def part_for(size: tuple[int, int], screen: tuple[int, int], cut: float) -> tupl
     shown = min(width, round(height * screen[0] / screen[1])), min(height, round(width * screen[1] / screen[0]))
     left, top = round((width - shown[0]) * cut), round((height - shown[1]) * cut)
     return left, top, left + shown[0], top + shown[1]
+
+
+def cut_around(middle: tuple[float, float], size: tuple[int, int], screen: tuple[int, int]) -> float | None:
+    """Where the part must be to have this point, given as shares of the width and height, in the middle of the screen or as
+    close to it as the picture allows. None if the picture fits the screen, so there is nothing to choose."""
+    left, top, right, bottom = part_for(size, screen, 0)
+    where, long, shown = (middle[1], size[1], bottom) if bottom / size[1] < right / size[0] else (middle[0], size[0], right)
+    if shown / long >= NOTHING_CUT:
+        return None
+    return min(max((where * long - shown / 2) / (long - shown), 0.0), 1.0)
 
 
 def _pixels(size: str) -> tuple[int, int]:

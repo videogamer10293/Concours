@@ -54,7 +54,20 @@ Each brand and each website is compared with how often you approve wallpapers in
 
 When a picture has another shape than the screen, the **Fill** setting of Windows cuts off the sides equally. From a tall picture it cuts one third of the excess at the top and two thirds at the bottom. This was measured on Windows Server 2022 and 2025, which have the desktops of Windows 10 and 11, and it is what the app shows.
 
-If you leave the part as it is, the file is saved as the website has it. If you choose another part, the app saves a copy in the shape of your largest screen, with `-cut` in its name. JPEG pictures are saved again with a quality of 95 for that.
+If a picture does not fit the screen, the app looks for the car and saves the part with the car in the middle, unless you choose another part. That copy has the shape of your screen, and `-cut` in its name. JPEG pictures are saved again with a quality of 95 for that. If no car is found, or centering is turned off in **Settings**, the file is saved as the website has it.
+
+While you have not checked the framing of such a wallpaper, the app keeps the whole picture in its data folder. So when you choose another part under **Framing**, it does not have to be downloaded again. Once you have checked it, the whole picture is deleted at the next start of the app.
+
+The car is found by [YOLOX-Tiny](https://github.com/Megvii-BaseDetection/YOLOX) (Apache 2.0), a small ready-made detector that comes with the app and runs with [ONNX Runtime](https://onnxruntime.ai) (MIT). It needs no graphics card, sends nothing anywhere, and is separate from the optional AI model. A picture takes it a few hundredths of a second. Its weights are stored as 16-bit numbers here to halve the download, which made no difference to how many cars it found.
+
+This was tried on 490 previews that are taller than 16:9. A larger version of the same detector, YOLOX-S, served as the reference. It was sure of a car in 337 of them, and in 309 of those the whole car fits a 16:9 screen:
+
+| Part that shows | A piece of the car is cut off |
+| --- | --- |
+| Where Windows puts it | 32 of 309 |
+| With the car centered by the app | 7 of 309 |
+
+In 3 of the 309, centering cut off more of the car than Windows would have, because the detector picked another car or missed a part of it.
 
 ## The AI model
 
@@ -90,7 +103,7 @@ Wallhaven and Alpha Coders are asked only for wallpapers at least as large as yo
 
 ## Files in the data folder
 
-`library.db` holds your choices and settings, `thumbs` the previews, and `app.log` any errors. When a new version changes how the library is stored, it first keeps a copy named `library-before-upgrade.db`.
+`library.db` holds your choices and settings, `thumbs` the previews, `originals` the whole pictures of wallpapers whose framing you have not checked yet, and `app.log` any errors. When a new version changes how the library is stored, it first keeps a copy named `library-before-upgrade.db`.
 
 A backup is a zip file with the library and the previews. When you restore one, the app keeps what was there as `library-before-restore.db` and `thumbs-before-restore`, until you restore another one. A backup that turns out to be damaged at that point is kept as `restore-failed.zip`, and your library stays as it was.
 

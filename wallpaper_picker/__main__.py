@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 import tempfile
@@ -13,9 +14,11 @@ import webbrowser
 from pathlib import Path
 
 import requests
+from PIL import Image
 
 from . import backup, updates, window
 from .alphacoders import AlphaCoders
+from .cars import Cars
 from .model import Model
 from .picker import Picker
 from .server import EARLIER_NAME, NAME, Server
@@ -53,7 +56,14 @@ def main() -> None:
     # A version that updates itself starts the next one with this, so it must stay as it is. See updates.py
     options.add_argument("--finish-update", type=Path, help=argparse.SUPPRESS)
     options.add_argument("--updates-from", help=argparse.SUPPRESS)  # for the checks of the packages: something on this computer
+    options.add_argument("--find-car", type=Path, nargs=2, help=argparse.SUPPRESS)  # for those too: in this picture. The answer goes in this file
     chosen = options.parse_args()
+    if chosen.find_car:
+        cars = Cars()
+        with Image.open(chosen.find_car[0]) as picture:
+            answer = {"car": cars.find(picture), "works": not cars.broken}
+        chosen.find_car[1].write_text(json.dumps(answer), encoding="utf-8")
+        return None
     if chosen.finish_update:
         if PACKAGED and (chosen.finish_update / Path(sys.executable).name).is_file():
             updates.finish(chosen.finish_update, sys.argv[3:], window.close_running, window.tell)
@@ -136,7 +146,7 @@ def run(port: int, data: Path, own_window: bool, open_browser: bool, updates_fro
     server.picker = Picker(data, [WSupercars(), Wallhaven(), AlphaCoders(), SupercarsNet()], Model(HOME / "model", data / "model.log"),
                            default_folder=_pictures() / "Car Wallpapers", home=HOME if PORTABLE else None,
                            runtime=Path(sys._MEIPASS) / "runtime" if PACKAGED else None, screens=window.screens,
-                           updater=updater)
+                           updater=updater, cars=Cars())
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         server.picker.start()

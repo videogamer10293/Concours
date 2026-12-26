@@ -6,6 +6,7 @@ Concours shows you car photos from several websites. You approve the ones you li
 
 - **Quick to use:** one key to approve, one to reject, one to skip a car.
 - **Less to look through:** photos with a very white background are set aside for you, and you can hide brands or add filters of your own.
+- **The car stays in view:** when a photo has another shape than your screen, the app keeps the part with the car in the middle.
 - **Favourites first:** brands and websites you approve more often come up sooner.
 - **No repeats:** the app recognises photos you have already judged, and wallpapers you already have.
 - **Private:** your choices stay on your computer. There is no account and no advertising.
@@ -43,9 +44,18 @@ Windows does the shuffling, so Concours does not have to stay open. New wallpape
 
 ## Choose the part that shows
 
-Some photos are taller or wider than your screen, so Windows cuts off a part. Press `Space` on a photo to see the real picture, with the part that will not show darkened. If the wrong part is cut, drag the picture, or press `Shift` and an arrow key. Then approve it, and Concours saves the part you chose.
+Some photos are taller or wider than your screen, so a part has to be cut off. Concours looks for the car and keeps it in the middle, or as close to the middle as the photo allows. The previews already show that part.
 
-Do this before you approve. For a wallpaper that is already approved, undo that first.
+Press `Space` on a photo to see the real picture, with the part that will not show darkened. If you want another part, drag the picture, or press `Shift` and an arrow key. Then approve it, and Concours saves the part you chose.
+
+Now and then the app picks the wrong car, or finds none, as with some interiors and unusual race cars. If it finds none, Windows decides what is cut off. In a close-up, the car can be too large to fit at all. To only see photos that fit most screens, turn on **Only 16:9**. To leave every photo whole, untick **Center the car when a photo does not fit your screen** in **Settings**.
+
+**Check it later.** If you approve such a photo without looking at the real picture first, it also appears in the **Framing** tab. There you see the part that Concours suggests for each one:
+
+- If they all look good, choose **All … on this page look good**.
+- To check one, open it. Press `↑` if it looks good, drag it or press `Shift` and an arrow key to choose another part, or press `→` to leave it for later.
+
+Wallpapers you approved with an earlier version are there too, if they do not fit your screen. They change only when you confirm them.
 
 ## See more of what you like
 
@@ -94,6 +104,7 @@ You can do everything with the mouse too.
 | `+` and `-`, or `Ctrl` + mouse wheel | Make the photo larger or smaller. It stays like that for the next ones |
 | `Ctrl` + `0` | Back to the usual size |
 | `Shift` + arrow | While you see the real picture: choose the part that fits your screen |
+| `↑`, `↓`, `→` in **Framing** | Looks good, remove, later |
 | `U` | Undo |
 | `Esc` | Close |
 

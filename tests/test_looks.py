@@ -84,7 +84,8 @@ class NeverTwice(PickerTest):
 
 
 # What a library was like in earlier versions, by its number
-VERSION_3 = "ALTER TABLE wallpapers DROP COLUMN cut; PRAGMA user_version = 3;"
+VERSION_4 = "DROP INDEX wallpapers_without_middle; ALTER TABLE wallpapers DROP COLUMN middle; ALTER TABLE wallpapers DROP COLUMN framed; PRAGMA user_version = 4;"
+VERSION_3 = VERSION_4 + "ALTER TABLE wallpapers DROP COLUMN cut; PRAGMA user_version = 3;"
 VERSION_2 = VERSION_3 + """
     ALTER TABLE wallpapers DROP COLUMN have; DROP TABLE existing; DROP TABLE robots; DROP INDEX wallpapers_without_look; PRAGMA user_version = 2;"""
 VERSION_1 = VERSION_2 + """
@@ -144,6 +145,9 @@ class AnEarlierLibrary(PickerTest):
 
     def test_from_before_a_cut_could_be_chosen(self):
         self.check(self.upgrade(VERSION_3))
+
+    def test_from_before_the_car_was_centered(self):
+        self.check(self.upgrade(VERSION_4))
 
     def test_the_brand_that_was_chosen_stays_chosen(self):
         self.upgrade(VERSION_2 + "INSERT OR REPLACE INTO settings VALUES ('brand', '11');"
