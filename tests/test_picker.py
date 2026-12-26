@@ -195,6 +195,25 @@ class OnePhotoPerCar(PickerTest):
         self.work()
         self.assertEqual(self.session.count("/8-"), 1)
 
+    def test_the_photos_of_the_next_car_can_show_below_the_last_one(self):
+        self.three_cars()
+        car, following = self.car_of("1-0"), self.car_of("2-0")
+        self.assertNotIn("next", self.picker.gallery("review", car))
+        self.picker.gallery("review", car, [following])
+        self.work()
+        found = self.picker.gallery("review", car, [following])["next"]
+        self.assertEqual((found["car"], found["coming"]), (following, 0))
+        self.assertEqual(self.names(found["cards"])[:2], ["2-0", "2-1"])
+
+    def test_remembers_the_zoom(self):
+        self.make()
+        self.assertEqual(self.picker.state()["settings"]["zoom"], 1)
+        self.picker.change_settings({"zoom": 1.46})
+        self.assertEqual(self.picker.state()["settings"]["zoom"], 1.46)
+        for wrong in 0, 11, True, "2", None, math.nan:
+            with self.assertRaises(ValueError):
+                self.picker.change_settings({"zoom": wrong})
+
     def test_does_not_wait_for_more_of_a_car_when_the_website_rests(self):
         self.three_cars()
         self.site.rest_until = math.inf

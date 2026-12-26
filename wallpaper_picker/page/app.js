@@ -111,10 +111,15 @@ async function updateGallery() {
     if (thisRound === round && asOf === changes && $("preview").open && cards[current].data.car === car) {
       galleries.set(car, found);
       gather(found.cards);
+      const next = found.next && cards.findIndex(({ data }, index) => index > current && data.car === found.next.car);
+      if (next > 0) {
+        galleries.set(found.next.car, found.next);
+        gather(found.next.cards, next);
+      }
       if (!waiting) paintRoll();
       else if (restOfCar() >= 0) moveTo(restOfCar());
       else if (!found.coming) goOn();
-      soon = found.coming > 0 && !cards.slice(current + 1, current + 3).every(({ data }) => data.car === car);
+      soon = (found.coming > 0 || found.next?.coming > 0) && endOfSight() < current + 3;
     }
   } catch { // the regular update tells the user
     soon = false;
@@ -124,8 +129,8 @@ async function updateGallery() {
   if (soon) askAgain = setTimeout(updateGallery, waiting ? 100 : 300);
 }
 
-/** Put the undecided photos of the car in the middle right after it. */
-function gather(found) {
+/** Put the undecided photos of a car right after the one that is `at` this place. */
+function gather(found, at = current) {
   const shown = new Map(cards.map((card) => [card.data.id, card]));
   for (const data of found) {
     if (!shown.has(data.id)) addCard(data);
@@ -134,10 +139,10 @@ function gather(found) {
       paintCard(shown.get(data.id));
     }
   }
-  const here = cards[current], after = cards.slice(current + 1);
+  const here = cards[at], after = cards.slice(at + 1);
   const isNext = ({ data }) => data.car === here.data.car && data.decision === "new";
   const next = after.filter(isNext);
-  cards = [...cards.slice(0, current + 1), ...next, ...after.filter((card) => !isNext(card))];
+  cards = [...cards.slice(0, at + 1), ...next, ...after.filter((card) => !isNext(card))];
   if (next.some((card, index) => after[index] !== card)) here.node.after(...next.map(({ node }) => node));
 }
 
@@ -148,9 +153,9 @@ function restOfCar() {
   return later >= 0 ? later : cards.findIndex(left);
 }
 
-/** Whether more photos of the car in the middle are on their way, as far as the page knows. */
-function moreToCome() {
-  const { car, others } = cards[current].data;
+/** Whether more photos of this car are on their way, as far as the page knows. */
+function moreToCome(card = cards[current]) {
+  const { car, others } = card.data;
   return inPages() && others > 0 && (galleries.get(car)?.coming ?? 1) > 0;
 }
 
@@ -545,7 +550,7 @@ function paintEnd() {
   if (!websites(view).length) {
     if (!cards.length) text = "Choose at least one website above.";
   } else if (view === "review" && cards.length < app.batch) {
-    if (model.state === "starting") text = "Waiting for the model to start. This can take half a minute.";
+    if (model.state === "starting") text = "Waiting for the model to start. This can take a little while.";
     else if (loading === "working") text = "Loading wallpapers…";
     if (loading === "finished" && !cards.length) text = "There is nothing more here. Choose other brands or websites, or look through Probably not.";
     if (loading === "paused") {
@@ -572,11 +577,11 @@ function showTrouble(text) {
 }
 
 let toastTimer;
-function say(text) {
+function say(text, seconds = 5) {
   (document.querySelector("dialog[open]") ?? document.body).append($("toast")); // an open dialog covers the rest of the page
   $("toast").textContent = text;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { $("toast").textContent = ""; }, 5000);
+  toastTimer = setTimeout(() => { $("toast").textContent = ""; }, 1000 * seconds);
 }
 
 function moveTo(index) {
@@ -616,6 +621,8 @@ function openPreview() {
   turning.clear();
   for (const node of document.querySelectorAll("#roll .turning:not(#coming)")) node.remove();
   turnedTo = current;
+  zoom = app.settings.zoom;
+  $("roll").style.setProperty("--zoom", zoom);
   paintPreview();
   update(); // there may be room for more wallpapers after this one
 }
@@ -625,18 +632,16 @@ function paintPreview() {
   paintRoll();
 }
 
-/** Where the thumbnails end that may be in sight. A new car is not shown before all photos of this one are decided. */
+/** Where the thumbnails end that may be in sight. A new car only shows below the last photo of the one before it. */
 function endOfSight() {
   if (!inPages()) return cards.length;
-  const after = (start) => {
-    let end = start;
-    while (cards[end]?.data.car === cards[start]?.data.car && end < cards.length) end += 1;
-    return end;
-  };
-  const { group, decision } = cards[current].data;
-  if (group === "photo") return cards.length; // from a website without galleries
-  const end = after(current);
-  return decision === "new" || moreToCome() || restOfCar() >= 0 ? end : after(end);
+  let end = current;
+  do {
+    const { car } = cards[end].data;
+    while (cards[end]?.data.car === car) end += 1;
+    if (car === cards[current].data.car && restOfCar() >= end) break; // one of its photos is further down
+  } while (end < Math.min(cards.length, current + PLACES.last + 3) && !moreToCome(cards[end - 1]));
+  return end;
 }
 
 /** Put every thumbnail in its place. The next key can be pressed at once: nothing waits for the movement. */
@@ -676,14 +681,45 @@ function paintRoll() {
     paintSize(node.querySelector(".resolution"), one.data);
   }
   turnedTo = current;
-  $("coming").hidden = !waiting;
-  $("coming").textContent = `Loading the next photo of this ${card.data.group}…`;
+  const loadingBelow = !waiting && endOfSight() === current + 1 && moreToCome() && galleries.has(card.data.car);
+  $("coming").hidden = !waiting && !loadingBelow;
+  $("coming").dataset.place = waiting ? 0 : 1;
+  $("coming").textContent = waiting ? `Loading the next photo of this ${card.data.group}…` : "Loading…";
   const text = waiting ? card.data.title : [card.data.title, card.data.size.replace("x", " × "), outcome(card) || "Not decided",
     inPages() && card.data.others ? `${card.data.others} more of this ${card.data.group}` : "",
     websites(view).length > 1 ? card.data.site : ""].filter(Boolean).join(" · ");
   if ($("preview-title").textContent !== text) $("preview-title").textContent = $("preview-title").title = text;
   $("preview-skip-text").textContent = canSkip() ? (card.data.group === "photo" ? "Skip" : `Skip ${card.data.group}`) : "Forward";
 }
+
+// How large the photo in the middle is. The app remembers it. style.css makes the others smaller to leave room for it.
+let zoom = 1;
+let saveZoom;
+function zoomTo(wanted) {
+  const roll = $("roll"), middle = roll.querySelector(".turning:not([hidden])");
+  const fits = Math.min(roll.clientWidth / middle.offsetWidth, roll.clientHeight / middle.offsetHeight);
+  zoom = Math.round(100 * Math.max(0.5, Math.min(wanted, fits, 10))) / 100;
+  roll.style.setProperty("--zoom", zoom);
+  say(`Zoom ${Math.round(100 * zoom)}%`, 1);
+  clearTimeout(saveZoom);
+  const value = zoom;
+  saveZoom = setTimeout(() => act(async () => { app = await ask("/api/settings", { zoom: value }); }), 400);
+}
+
+/** Ctrl and + or -, also without Ctrl, and Ctrl and 0. */
+function zoomWithKey(event) {
+  if (event.altKey || event.metaKey || !($("preview").open)) return false;
+  const step = { "+": 1.1, "=": 1.1, "-": 1 / 1.1, _: 1 / 1.1 }[event.key];
+  if (!step && !(event.ctrlKey && (event.key === "0" || event.code === "Numpad0"))) return false;
+  event.preventDefault(); // or the browser would enlarge the whole page
+  if (fullOf === null) zoomTo(step ? zoom * step : 1);
+  return true;
+}
+$("preview").addEventListener("wheel", (event) => {
+  if (!event.ctrlKey) return;
+  event.preventDefault();
+  if (fullOf === null && event.deltaY) zoomTo(zoom * 1.1 ** Math.max(-1, Math.min(1, -event.deltaY / 100)));
+}, { passive: false });
 
 /** In the full-screen view, → skips the car. After going back, it goes forward over what was already decided. */
 const canSkip = () => inPages() && (waiting || cards[current]?.data.decision === "new");
@@ -830,7 +866,7 @@ function closeFull() {
 }
 
 function paintKeys() {
-  $("space-hint").hidden = fullOf !== null;
+  $("space-hint").hidden = $("zoom-hint").hidden = fullOf !== null;
   $("escape-does").textContent = fullOf === null ? "Close" : "Back";
 }
 
@@ -867,7 +903,7 @@ function paintSetup() {
       downloading: `Downloading: ${gigabytes(there)} of ${gigabytes(size)}`,
       checking: "Checking what was downloaded earlier…",
       unpacking: "Unpacking…",
-      testing: "Testing the model. This can take half a minute, or many minutes without a strong graphics card…",
+      testing: "Testing the model. This can take anywhere from half a minute to several minutes. You can keep using the app…",
       removing: "Removing the model…",
     }[step] || "Starting…",
   }[state];
@@ -883,16 +919,16 @@ function paintSetup() {
     detail = "It starts by itself when a filter needs it. Choose the filters under Review.";
     if (tried) {
       detail = `It works${tried.card ? ` on the ${tried.card}` : ""}, and took ${tried.seconds} seconds for a question. ${tried.seconds > 2
-        ? "That is slow: you may have to wait for wallpapers while the filters are on." : detail}`;
+        ? "With its filters on, new wallpapers may take a little longer to appear." : detail}`;
     }
   }
   $("setup-detail").textContent = capital(detail || " ").trim();
-  $("setup-problem").textContent = weak ? `${weak} You can set it up anyway, but starting the model may take many minutes, and each wallpaper many seconds.`
+  $("setup-problem").textContent = weak ? `${weak} You can still use it here, but it takes its time: several minutes to start, and up to half a minute for each wallpaper. Everything else in the app works the same without it.`
     : problem || (app.setup.needs_program && state !== "ready"
       ? "First install llama.cpp, the program that runs the model. With Homebrew, that is: brew install llama.cpp" : "");
 
   $("setup-start").hidden = state === "ready" || state === "working";
-  $("setup-start").textContent = weak ? `Set it up anyway (${gigabytes(missing)})`
+  $("setup-start").textContent = weak ? `Set it up (${gigabytes(missing)})`
     : state === "partly" ? "Continue" : `Download and set up (${gigabytes(missing)})`;
   $("setup-pause").hidden = state !== "working" || step === "removing" || step === "unpacking";
   $("setup-test").hidden = state !== "ready";
@@ -1340,6 +1376,7 @@ const previewKeys = {
 };
 
 document.addEventListener("keydown", (event) => {
+  if (zoomWithKey(event)) return;
   if (event.ctrlKey || event.metaKey || event.altKey || DIALOGS.some((id) => $(id).open)) return;
   if (event.target.closest("select, input:not([type=checkbox])")) return;
   let key = event.key.length === 1 ? event.key.toLowerCase() : event.key;

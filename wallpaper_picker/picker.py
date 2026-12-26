@@ -282,14 +282,19 @@ class Picker:
     def gallery(self, view: str, car: int, upcoming: list[int] | None = None) -> dict:
         """The undecided photos of the car in the middle of the full-screen view, which stay together there. They are
         loaded before anything else. `coming` says how many are worth waiting for. `upcoming` are the cars after it: while
-        one website has a long gallery to deliver, the others can get theirs ready."""
-        found = self.library.gallery(car, self.model_in_use)
-        site = self.sites.get(found["site"])
-        coming = found["coming"] if view == "review" and site in self._chosen("review") and not site.rest_left() else 0
+        one website has a long gallery to deliver, the others can get theirs ready. `next` are the photos of the first of
+        them, which show below the last one of this car."""
+        found = self._photos(view, car)
         if view == "review":
             before, self.watched, self.upcoming = (self._watched(), self.upcoming), (car, time.monotonic()), upcoming or []
             if before != (car, self.upcoming):
                 self.carry_on()
+        return found | ({"next": {"car": upcoming[0]} | self._photos(view, upcoming[0])} if upcoming else {})
+
+    def _photos(self, view: str, car: int) -> dict:
+        found = self.library.gallery(car, self.model_in_use)
+        site = self.sites.get(found["site"])
+        coming = found["coming"] if view == "review" and site in self._chosen("review") and not site.rest_left() else 0
         return {"cards": self.cards(view, MOST_IN_GALLERY, car), "coming": coming, "rest": found["rest"] if coming else None}
 
     def _watched(self) -> int | None:
@@ -428,6 +433,8 @@ class Picker:
                 valid = value is None or isinstance(value, str) and Path(value).is_absolute() and Path(value).is_dir()
             elif name == "screen":
                 valid = value is None or _is_resolution(value)
+            elif name == "zoom":
+                valid = type(value) in (int, float) and 0.5 <= value <= 10
             elif name == "skipped_update":
                 valid = isinstance(value, str) and re.fullmatch(r"\d+\.\d+\.\d+", value)
             elif name == "folder":

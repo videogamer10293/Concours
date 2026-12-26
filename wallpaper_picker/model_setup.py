@@ -163,8 +163,8 @@ class ModelSetup:
         cards = self._cards()  # before the large files, so that nobody downloads them for nothing
         if not anyway and not any(memory >= MEMORY for _, memory in cards):
             found = " and ".join(f"{name} with {memory / 1024:.0f} GB" for name, memory in cards)
-            self.weak = (f"The app found {found}, but the model needs about 7 GB of memory on the graphics card." if cards else
-                         "The app found no graphics card that can run the model.")
+            self.weak = (f"The model is made for graphics cards with about 7 GB of free memory, and the app found {found}." if cards else
+                         "The model is made for graphics cards with about 7 GB of free memory, and the app found none that it can use.")
             return
         first = not self.model.installed
         for file in FILES:

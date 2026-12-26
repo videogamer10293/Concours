@@ -27,6 +27,7 @@ DEFAULTS = {"brands": [],             # to show only these. Empty: all
             "without": {},            # websites that the user does not want to see, for each list
             "alphacoders_key": None,
             "likely_first": True,     # brands and websites that the user approves more often
+            "zoom": 1,                # of the photo in the middle of the full-screen view
             "updates": True,          # look for a new version once a day
             "update": None,           # when the app last did that, and the version it found
             "skipped_update": None}   # the version that the user does not want to hear about

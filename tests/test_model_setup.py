@@ -148,7 +148,7 @@ class SettingUpTheModel(unittest.TestCase):
 
     def test_checks_the_graphics_card_before_the_large_files(self):
         for cards, message in (("Available devices:\n  Vulkan0: Old Card (4096 MiB, 4000 MiB free)\n", "Old Card with 4 GB"),
-                               ("Available devices:\n", "no graphics card")):
+                               ("Available devices:\n", "found none")):
             self.answer = CompletedProcess([], 0, cards, "")
             state = self.run_setup()
             self.assertIn(message, state["weak"])

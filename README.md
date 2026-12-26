@@ -91,6 +91,8 @@ You can do everything with the mouse too.
 | `→` | Skip this car |
 | `←` | Go back to the photo before. Your choice about it stays unless you make another one, and `→` goes forward again |
 | `Space` | See the real picture as large as your screen allows, until you decide about it |
+| `+` and `-`, or `Ctrl` + mouse wheel | Make the photo larger or smaller. It stays like that for the next ones |
+| `Ctrl` + `0` | Back to the usual size |
 | `Shift` + arrow | While you see the real picture: choose the part that fits your screen |
 | `U` | Undo |
 | `Esc` | Close |
