@@ -6,19 +6,29 @@ from __future__ import annotations
 # Where Windows cuts a picture that has another shape than the screen, as measured: 0 is all at the end, 1 all at the start.
 # It centers a wide one, but of a tall one it takes twice as much from the bottom as from the top.
 USUAL_CUT = {"tall": 1 / 3, "wide": 1 / 2}
+NEARLY = 0.01  # a picture that is 1% wider or taller than 16:9 still counts, because of sizes such as 1366x768
 
 
-def best_first(sizes, screen: tuple[int, int], highest: bool = False) -> list[str]:
+def best_first(sizes, screen: tuple[int, int], highest: bool = False, only_wide: bool = False) -> list[str]:
     """Sizes in order of preference: sharp enough for the screen, then least cropped, then biggest.
 
-    With `highest`, the one with the most pixels always comes first.
+    With `highest`, the one with the most pixels always comes first. `only_wide` leaves out those that are not
+    16:9, unless there are no others.
     """
+    if only_wide:
+        sizes = [size for size in sizes if is_wide(size)] or sizes
     def score(size: str):
         width, height = _pixels(size)
         shape = (width / height) / (screen[0] / screen[1])
         fit = min(sharpness(size, screen), 1), min(shape, 1 / shape), width * height
         return (width * height, *fit) if highest else fit
     return sorted(sizes, key=score, reverse=True)
+
+
+def is_wide(size: str) -> bool:
+    """Whether it is 16:9."""
+    width, height = _pixels(size)
+    return abs(width * 9 / (height * 16) - 1) <= NEARLY
 
 
 def sharpness(size: str, screen: tuple[int, int]) -> float:

@@ -13,6 +13,7 @@ from typing import Callable
 
 from .model import THRESHOLD
 from .site import Car
+from .sizes import is_wide
 from .wsupercars import WSupercars, photo_id
 
 ALL_BRANDS = 0
@@ -22,6 +23,7 @@ DEFAULTS = {"brands": [],             # to show only these. Empty: all
             "screen": None,           # the resolution that the user chose. None: that of the largest screen,
             "largest_screen": None,   # which was this one when the app last looked
             "hide_white": True, "hide_renders": False,
+            "only_wide": False,       # only photos that the website has in 16:9
             "highest": False,
             "only_photos": None,      # for websites that also have art. None: not until there is a model
             "without": {},            # websites that the user does not want to see, for each list
@@ -116,12 +118,14 @@ LISTED = """EXISTS (  -- as far as the list of the brand has been read
         WHERE b.car = c.id AND b.brand IN ({brands}))
     AND NOT EXISTS (SELECT 1 FROM car_brands b WHERE b.car = c.id AND b.brand IN ({hidden}))"""
 OPEN = """(SELECT car FROM wallpapers WHERE decision = 'new' EXCEPT SELECT car FROM wallpapers WHERE decision = 'skipped')"""
+NOT_WIDE = ":only_wide AND w.decision = 'new' AND NOT has_wide(w.sizes)"
 TURNS = f"""
     WITH filtered AS (
         SELECT w.id, w.car, w.position, w.decision, w.decided, w.thumb, w.look, c.date, c.site,
                w.decision = 'new' AND w.thumb = 1 AND w.look IS NOT NULL AS undecided,
                CASE WHEN w.same_as IS NOT NULL THEN 'copy'
                     WHEN w.have IS NOT NULL THEN 'have'
+                    WHEN {NOT_WIDE} THEN 'shape'
                     WHEN :hide_white AND w.white THEN 'white'
                     WHEN :only_photos AND instr(:mixed, c.site) AND w.is_car < :threshold THEN 'no car'
                     WHEN :only_photos AND instr(:mixed, c.site) AND w.art >= :threshold THEN 'art'
@@ -132,6 +136,7 @@ TURNS = f"""
                CASE WHEN w.decision = 'new' THEN (
                    SELECT MIN(f.id) FROM filters f JOIN answers a ON a.filter = f.id AND a.wallpaper = w.id
                    WHERE f.used AND f.kind = 'picture' AND (a.chance >= :threshold) != f.keep) END AS by_picture,
+               {NOT_WIDE} AS by_shape,
                -- while the model is in use, photos wait for its answers
                :model_in_use AND :hide_renders AND w.render IS NULL AS ask_render,
                :model_in_use AND :only_photos AND instr(:mixed, c.site) AND w.art IS NULL AS ask_photo,
@@ -142,6 +147,7 @@ TURNS = f"""
     ), here AS (
         SELECT *, COALESCE(built_in, CASE WHEN COALESCE(by_title, by_picture) IS NOT NULL THEN 'own' END) AS reason,
                COALESCE(built_in, by_title, by_picture) IS NOT NULL AS set_aside,
+               by_title IS NOT NULL OR by_shape AS unwanted,  -- which is known without its thumbnail, so that is never fetched
                NOT ask_render AND NOT ask_photo AND NOT ask_own AS scored
         FROM filtered
     ), whole AS (
@@ -153,7 +159,7 @@ TURNS = f"""
     ), turns AS (
         SELECT here.*, opened, opened_at, draw,
                undecided AND NOT set_aside AND (opened OR position = first) AS in_turn,
-               thumb = 0 AND decision = 'new' AND by_title IS NULL AND (opened OR first IS NULL) AS to_fetch
+               thumb = 0 AND decision = 'new' AND NOT unwanted AND (opened OR first IS NULL) AS to_fetch
         FROM here JOIN whole USING (car)
     )
 """
@@ -164,7 +170,7 @@ IN_ORDER = " ORDER BY t.decided IS NOT NULL DESC, t.opened DESC, t.opened_at, t.
 TURN = (f"ROW_NUMBER() OVER (PARTITION BY t.site, t.decided IS NOT NULL {IN_ORDER}) "
         "/ COALESCE((SELECT lift FROM site_lift s WHERE s.site = t.site), 1.0)")
 TAKING_TURNS = f" ORDER BY t.decided IS NOT NULL DESC, {TURN}, t.site"
-FOUND = ("copies", "have", "white", "no_car", "art", "renders", "own", "checked")
+FOUND = ("copies", "have", "shape", "white", "no_car", "art", "renders", "own", "checked")
 COUNTED = ("review", "following", "unlooked", "unscored", "unseen", "unseen_cars", "hidden", "approved", "rejected", *FOUND)
 
 
@@ -176,6 +182,7 @@ class Library:
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.create_function("has_words", 2, has_words, deterministic=True)
+        self.db.create_function("has_wide", 1, has_wide, deterministic=True)
         self.db.create_function("drawn", 2, drawn, deterministic=True)
         _upgrade(self.db, Path(path))
         self.db.executescript("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;" + SCHEMA + f"PRAGMA user_version = {VERSION};")
@@ -216,7 +223,7 @@ class Library:
 
     def _view(self, model_in_use: bool = False) -> dict:
         settings = self.settings()
-        return {name: settings[name] for name in ("hide_white", "hide_renders", "only_photos")} | {
+        return {name: settings[name] for name in ("hide_white", "hide_renders", "only_photos", "only_wide")} | {
             "likely_first": self.likely_first(),
             "threshold": THRESHOLD, "model_in_use": model_in_use, "mixed": self.mixed}
 
@@ -361,7 +368,7 @@ class Library:
 
     def next_of_car(self, car: int, sites: list[str]) -> dict | None:
         """The next photo of this car to fetch."""
-        return self._turn("t.car = :car AND t.thumb = 0 AND t.decision = 'new' AND t.by_title IS NULL", sites, car=car)
+        return self._turn("t.car = :car AND t.thumb = 0 AND t.decision = 'new' AND NOT t.unwanted", sites, car=car)
 
     def next_unscored(self, sites: list[str], car: int | None = None) -> dict | None:
         """`car`: only its photos, also those that are not in turn."""
@@ -483,7 +490,8 @@ class Library:
         rows = self._all(f"""{chosen} SELECT w.*, c.title, c.link, c.site, chosen.opened, chosen.reason, chosen.own,
                                  (SELECT decision FROM wallpapers first WHERE first.id = w.same_as) AS copy_of,
                                  (SELECT COUNT(*) FROM wallpapers other WHERE other.car = w.car AND other.id != w.id
-                                  AND other.decision = 'new' AND other.thumb >= 0) AS others
+                                  AND other.decision = 'new' AND other.thumb >= 0
+                                  AND (NOT :only_wide OR has_wide(other.sizes))) AS others
                              FROM chosen JOIN wallpapers w ON w.id = chosen.id JOIN cars c ON c.id = w.car ORDER BY {order}""",
                          self._view(model_in_use) | {"limit": limit, "car": car})
         return [_wallpaper(row) for row in rows]
@@ -493,7 +501,7 @@ class Library:
         return dict(self._one(f"""{self._of_brands(TURNS)} SELECT MAX(opened) AS opened, MAX(site) AS site,
             COUNT(CASE WHEN undecided AND NOT set_aside THEN 1 END) AS here, COUNT(CASE WHEN coming THEN 1 END) AS coming,
             COUNT(CASE WHEN coming AND thumb = 1 AND look IS NULL THEN 1 END) AS unlooked, MIN(CASE WHEN coming THEN id END) AS rest
-            FROM (SELECT *, decision = 'new' AND (thumb = 0 AND by_title IS NULL OR thumb = 1 AND look IS NULL
+            FROM (SELECT *, decision = 'new' AND (thumb = 0 AND NOT unwanted OR thumb = 1 AND look IS NULL
                                                   OR undecided AND NOT set_aside AND NOT scored) AS coming
                   FROM turns WHERE car = :car)""", self._view(model_in_use) | {"car": car}))
 
@@ -512,6 +520,7 @@ class Library:
             COUNT(CASE WHEN aside THEN 1 END) AS hidden,
             COUNT(CASE WHEN aside AND reason = 'copy' THEN 1 END) AS copies,
             COUNT(CASE WHEN aside AND reason = 'have' THEN 1 END) AS have,
+            COUNT(CASE WHEN aside AND reason = 'shape' THEN 1 END) AS shape,
             COUNT(CASE WHEN aside AND reason = 'white' THEN 1 END) AS white,
             COUNT(CASE WHEN aside AND reason = 'no car' THEN 1 END) AS no_car,
             COUNT(CASE WHEN aside AND reason = 'art' THEN 1 END) AS art,
@@ -654,6 +663,12 @@ def drawn(car: int, lift: float | None) -> float:
     """
     luck = (car * 2654435761 % 2**32 + 0.5) / 2**32
     return luck ** (1 / (lift or 1.0))
+
+
+@functools.lru_cache(maxsize=50_000)
+def has_wide(sizes: str) -> bool:
+    """Whether the website has this photo in 16:9."""
+    return any(is_wide(size) for size in json.loads(sizes))
 
 
 @functools.lru_cache(maxsize=50_000)

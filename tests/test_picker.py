@@ -205,6 +205,32 @@ class OnePhotoPerCar(PickerTest):
         self.assertEqual((found["car"], found["coming"]), (following, 0))
         self.assertEqual(self.names(found["cards"])[:2], ["2-0", "2-1"])
 
+    def test_can_show_only_photos_in_16_9(self):
+        tall, wide = ["2800x2100", "3000x2000"], ["2560x1440"]
+        self.make(car(3, "2026-01-03T00:00:00", sizes=tall), car(2, "2026-01-02T00:00:00", sizes=wide + tall),
+                  car(1, "2026-01-01T00:00:00", sizes=tall))
+        self.work()
+        self.decide("1-0", "rejected")
+        self.work()
+        self.assertEqual(self.names(self.review()), ["1-1", "1-2", "3-0", "2-0"])
+        self.picker.change_settings({"only_wide": True})
+        asked = len(self.session.asked)
+        self.work()
+        self.assertEqual(self.names(self.review()), ["2-0"])
+        self.assertEqual(len(self.session.asked), asked, "those of another shape are not even loaded")
+        self.assertEqual({(card["title"][:5], card["reason"]) for card in self.picker.cards("hidden", 10)}, {("Car 1", "Not 16:9"), ("Car 3", "Not 16:9")})
+        self.assertEqual(self.picker.state()["found"]["review"]["shape"], 3)
+        self.assertEqual(self.picker.gallery("review", self.car_of("3-0")), {"cards": [], "coming": 0, "rest": None})
+        self.picker.change_settings({"highest": True})
+        self.assertEqual(self.review()[0]["size"], "2560x1440", "it is also saved in that shape, not in the largest size")
+
+    def test_counts_only_the_photos_of_a_car_that_are_in_16_9(self):
+        self.make(car(1, "2026-01-01T00:00:00"))
+        self.work()
+        self.picker.library._all("UPDATE wallpapers SET sizes = '{\"3000x2000\": \"\"}' WHERE position = 1")
+        self.picker.change_settings({"only_wide": True})
+        self.assertEqual(self.review()[0]["others"], 1)
+
     def test_remembers_the_zoom(self):
         self.make()
         self.assertEqual(self.picker.state()["settings"]["zoom"], 1)
@@ -229,7 +255,7 @@ class OnePhotoPerCar(PickerTest):
         number = self.car_of("3-0")
         self.picker.gallery("review", number)
         self.work()
-        ask = {"hide_white": False, "hide_renders": True, "only_photos": None, "likely_first": False,
+        ask = {"hide_white": False, "hide_renders": True, "only_photos": None, "only_wide": False, "likely_first": False,
                "threshold": 0.5, "model_in_use": True, "mixed": ""}
         with mock.patch.object(self.picker.library, "_view", return_value=ask):
             self.assertEqual(self.names([self.picker.library.next_unscored(["wsupercars"], number)]), ["3-0"])

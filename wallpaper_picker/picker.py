@@ -52,7 +52,7 @@ PICTURES = (".jpg", ".jpeg", ".png", ".webp", ".bmp")
 COPIES = {"approved": "Same photo as one you approved", "rejected": "Same photo as one you rejected",
           "skipped": "Same photo as one you rejected",
           "new": "Same photo as another one"}
-REASONS = {"have": "You already have this one", "white": "White background", "no car": "No real car", "art": "Looks like art",
+REASONS = {"have": "You already have this one", "white": "White background", "no car": "No real car", "shape": "Not 16:9", "art": "Looks like art",
            "render": "Looks like a render"}
 
 
@@ -306,7 +306,7 @@ class Picker:
         own = {one["id"]: _own_reason(one) for one in self.library.filters()}
         cards = []
         for w in self.library.cards(view, limit, self._names(view), self.model_in_use, car):
-            size, site = _saved_size(w) or best_first(w["sizes"], screen, settings["highest"])[0], self.sites[w["site"]]
+            size, site = _saved_size(w) or best_first(w["sizes"], screen, settings["highest"], settings["only_wide"])[0], self.sites[w["site"]]
             cards.append({
                 "id": w["id"], "title": w["title"], "link": w["link"], "decision": w["decision"],
                 "reason": (COPIES[w["copy_of"]] if w["reason"] == "copy" else own.get(w["own"]) if w["reason"] == "own"
@@ -419,7 +419,7 @@ class Picker:
     def change_settings(self, changes: dict) -> None:
         """Check and store settings. Raises ValueError with a message for the user."""
         for name, value in changes.items():
-            if name in ("hide_white", "hide_renders", "only_photos", "highest", "likely_first", "updates"):
+            if name in ("hide_white", "hide_renders", "only_photos", "only_wide", "highest", "likely_first", "updates"):
                 valid = isinstance(value, bool)
             elif name == "without":  # {list: [websites to leave out of it]}, only for the lists that change
                 valid = (isinstance(value, dict) and set(value) <= set(VIEWS)
@@ -820,7 +820,8 @@ class Picker:
 
     def _best_picture(self, site: Site, wallpaper: dict) -> tuple[str, str, bytes]:
         """The size, address and contents of the best version that the website really has."""
-        for size in best_first(wallpaper["sizes"], self.screen, self.library.settings()["highest"]):
+        settings = self.library.settings()
+        for size in best_first(wallpaper["sizes"], self.screen, settings["highest"], settings["only_wide"]):
             address = wallpaper["sizes"][size]
             try:
                 data = site.picture(address)

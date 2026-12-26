@@ -62,7 +62,7 @@ Do this before you approve. For a wallpaper that is already approved, undo that 
 
 **Brands.** Choose **All brands** to show only the brands you want, or to hide some. You can choose as many as you like. Photos from Wallhaven do not say which brand they show, so a hidden brand can still turn up there.
 
-**Filters.** Very white backgrounds are hidden from the start. Under **Your filters** you can also hide titles with certain words, such as `SUV, concept`, or show only those. Everything that a filter hides is under **Probably not**, so you can check that nothing good is lost.
+**Filters.** Very white backgrounds are hidden from the start. Turn on **Only 16:9** if you want only photos in the shape of most screens. Under **Your filters** you can also hide titles with certain words, such as `SUV, concept`, or show only those. What a filter hides is under **Probably not**, so you can check that nothing good is lost. Only photos that were never loaded, because their title or shape already ruled them out, are not there.
 
 **Wallpapers you already have.** Concours knows the pictures in your folder for approved wallpapers. If you have more in another folder, enter it in **Settings**, and you are not asked about those photos either. The app never changes those files.
 

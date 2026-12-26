@@ -450,6 +450,7 @@ function paint() {
   const { settings, counts, model } = app;
   $("open-brands").textContent = describeBrands();
   $("hide-white").checked = settings.hide_white;
+  $("only-wide").checked = settings.only_wide;
   $("hide-renders").checked = settings.hide_renders;
   const mixed = websites(view).filter((site) => site.mixed).map(({ title }) => title);
   $("only-photos-choice").hidden = !mixed.length;
@@ -520,7 +521,7 @@ function paintViews() {
 function paintFiltering() {
   const { counts, filtering, ahead, settings } = app;
   const { review } = counts;
-  const { checked, white, renders, copies, have, art, own, no_car: noCar } = app.found[view] || app.found.review;
+  const { checked, white, renders, copies, have, art, own, shape, no_car: noCar } = app.found[view] || app.found.review;
   $("filtering").classList.toggle("working", filtering === "working");
   $("ready").max = ahead;
   $("ready").value = filtering === "finished" ? ahead : Math.min(review, ahead);
@@ -533,6 +534,7 @@ function paintFiltering() {
   }[filtering];
   const found = [];
   if (settings.hide_white) found.push(`${white} with a very white background`);
+  if (shape) found.push(`${shape} that ${shape === 1 ? "is" : "are"} not 16:9`);
   if (settings.hide_renders) found.push(`${renders} that ${renders === 1 ? "looks like a render" : "look like renders"}`);
   if (noCar) found.push(`${noCar} without a real car`);
   if (art) found.push(`${art} that ${art === 1 ? "looks" : "look"} like art`);
@@ -1324,7 +1326,7 @@ async function act(action) {
 for (const button of $("views").children) button.addEventListener("click", () => show(button.dataset.view));
 $("next").addEventListener("click", () => act(nextPage));
 $("skip-others").addEventListener("click", () => act(skipOthers));
-for (const [id, name] of [["hide-white", "hide_white"], ["hide-renders", "hide_renders"], ["only-photos", "only_photos"], ["likely-first", "likely_first"]]) {
+for (const [id, name] of [["hide-white", "hide_white"], ["only-wide", "only_wide"], ["hide-renders", "hide_renders"], ["only-photos", "only_photos"], ["likely-first", "likely_first"]]) {
   $(id).addEventListener("change", (event) => {
     event.target.blur(); // so that Space opens the full-screen view again
     if (event.target.checked && ["hide_renders", "only_photos"].includes(name) && app.setup.state !== "ready") {
