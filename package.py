@@ -15,7 +15,7 @@ from pathlib import Path
 
 import requests
 
-from wallpaper_picker import __version__
+from wallpaper_picker import PROJECT, __version__
 from wallpaper_picker.model_setup import RUNTIME
 
 ROOT = Path(__file__).resolve().parent
@@ -40,6 +40,10 @@ Choose to replace the files. Do not delete the old folder first, because your ch
 
 The app can set up an optional AI model for more filters: see "AI model" in the app. It goes in a folder named
 "model" in this folder.
+
+{NAME} is free software under the GNU General Public License, version 3, and comes without any warranty. The folder
+"licences" has its text, and the licences of everything else in here. The source code of this version:
+https://github.com/{PROJECT}/tree/v{__version__}
 """
 # Windows marks what comes out of a downloaded zip file, and .NET, which the window needs, does not load marked files without this
 CONFIG = """<?xml version="1.0" encoding="utf-8"?>
@@ -137,6 +141,9 @@ def _add_licences(folder: Path) -> None:
     folder.mkdir()
     shutil.copy(Path(sys.base_prefix) / "LICENSE.txt", folder / "Python.txt")
     shutil.copy(ROOT / "wallpaper_picker/cars LICENSE.txt", folder / "YOLOX LICENSE.txt")
+    shutil.copy(ROOT / "LICENSE", folder / "Concours LICENSE.txt")
+    for file in (ROOT / "licences").iterdir():
+        shutil.copy(file, folder)
     detector = Path(importlib.util.find_spec("onnxruntime").origin).parent
     for name in ("LICENSE", "ThirdPartyNotices.txt"):
         shutil.copy(detector / name, folder / f"onnxruntime {Path(name).stem}.txt")

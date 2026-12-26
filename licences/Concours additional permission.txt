@@ -1,0 +1,15 @@
+Concours, a Windows app to pick car wallpapers
+Copyright (C) 2026 videogamer10293
+https://github.com/videogamer10293/Concours
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License,
+version 3, as published by the Free Software Foundation.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+Additional permission under section 7 of the GNU General Public License, version 3
+
+If you convey this program, or a work based on it, you may combine it with the runtime files of Microsoft Visual C++, the
+Windows Universal C Runtime and Microsoft Edge WebView2, and with Microsoft's setup program for WebView2, and convey them
+together. The source code that you have to offer does not need to include the source code of those files.

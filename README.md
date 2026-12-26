@@ -162,3 +162,9 @@ The wallpapers themselves are not in the backup. Concours downloads any that are
 Concours loads small previews, one at a time from each website, and only a little ahead of you. It downloads a full picture only when you approve it or ask to see it, and it follows the rules that each website sets for apps. It never uses the pictures or your choices to train AI.
 
 The pictures belong to their makers. Keep them for your own desktop, and do not publish them.
+
+## Licence
+
+Concours is free software under the [GNU General Public License, version 3](LICENSE). You may use, change and share it. If you share it, changed or not, pass on the same rights and offer the source code. It comes without any warranty.
+
+There is one [additional permission](licences/Concours%20additional%20permission.txt), so that the Microsoft files the app needs may be passed on with it. The other software in the packages has its own licences, which are in the folder `licences` of the app. None of this covers the wallpapers.

@@ -15,9 +15,9 @@ from urllib.robotparser import RobotFileParser
 
 import requests
 
-from . import __version__
+from . import PROJECT, __version__
 
-USER_AGENT = f"concours/{__version__}"
+USER_AGENT = f"concours/{__version__} (+https://github.com/{PROJECT})"  # so a website can see who asks
 PAUSE = 0.25           # seconds of quiet after every request
 PREVIEW_PAUSE = 0.1    # but these are enough after a small preview...
 PREVIEW_EVERY = 0.3    # ...if this long has passed since it was asked for: the time that a slow website takes counts as well

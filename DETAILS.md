@@ -97,6 +97,7 @@ The app downloads only the exact files it was tried with, and compares their SHA
 - It loads one preview of each car or gallery first, each only once, and the others only if you do not skip it. When you look at one photo at a time, it also gets the first four photos of that car and of the next four cars ready, and up to ten of the next two. The websites take turns on the page, so while you go through a gallery of one, the others have time for theirs.
 - It keeps 24 to 60 wallpapers ready, depending on how quickly you decide, and then waits.
 - It downloads a full picture only when you approve it or press `Space` to look at it, and only once if you do both.
+- It tells each website its name, its version and the address of this project, and nothing about you.
 - It follows each website's `robots.txt`, takes a break when a website asks for one, and leaves it alone for an hour if it refuses a request.
 - A website that is not ticked in **Review** is not contacted, except to save a wallpaper that you approved.
 

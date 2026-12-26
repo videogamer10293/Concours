@@ -81,6 +81,12 @@ class GoodManners(unittest.TestCase):
             client.older(None, None, [])
         self.assertGreater(client.rest_left(), 3500)
 
+    def test_says_who_it_is_and_follows_rules_for_its_name(self):
+        client, session = site(car(1, "2026-01-01T00:00:00"), robots="User-agent: concours\nDisallow: /\n\nUser-agent: *\nAllow: /\n")
+        self.assertRegex(session.headers["User-Agent"], r"^concours/[\d.]+ \(\+https://github\.com/\w+/Concours\)$")
+        with self.assertRaisesRegex(SiteError, "robots.txt"):
+            client.thumbnail(THUMB)
+
     def test_obeys_robots_txt(self):
         client, session = site(car(1, "2026-01-01T00:00:00"), robots="User-agent: *\nDisallow: /\n")
         with self.assertRaisesRegex(SiteError, "robots.txt"):

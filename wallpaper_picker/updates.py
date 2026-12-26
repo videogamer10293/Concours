@@ -23,11 +23,10 @@ from typing import Callable
 
 import requests
 
-from . import __version__
+from . import PROJECT, __version__
 from .site import USER_AGENT
 
 NAME = "Concours"
-PROJECT = "videogamer10293/Concours"
 API = "https://api.github.com"
 GITHUB = "https://github.com"
 NUMBER = re.compile(r"v?(\d+\.\d+\.\d+)")
