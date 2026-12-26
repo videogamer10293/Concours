@@ -52,7 +52,7 @@ Now and then the app picks the wrong car, or finds none, as with some interiors 
 
 **Check it later.** If you approve such a photo without looking at the real picture first, it also appears in the **Framing** tab. There you see the part that Concours suggests for each one:
 
-- If they all look good, choose **All … on this page look good**.
+- If they all look good, choose the button above them, which says so.
 - To check one, open it. Press `↑` if it looks good, drag it or press `Shift` and an arrow key to choose another part, or press `→` to leave it for later.
 
 Wallpapers you approved with an earlier version are there too, if they do not fit your screen. They change only when you confirm them.
@@ -118,7 +118,7 @@ You can do everything with the mouse too.
 | `S` | Skip this car |
 | `U` | Undo |
 | `Space` | See the photos one at a time |
-| `N` | Reject all photos left on this page, and go to the next page |
+| `N` | Reject all photos left on this page, and go to the next page. Under **Probably not**, only those you have scrolled past |
 | `Shift` + `S` | Skip all cars left on this page, and go to the next page |
 
 `F11` turns full screen on or off.

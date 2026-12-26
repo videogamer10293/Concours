@@ -9,7 +9,9 @@ let view = "review";
 let app = null;      // the latest /api/state
 let cards = [];      // what is on the page: {data, node}
 let current = 0;     // the card that the keys act on
-let listed = 60;     // how many approved or rejected wallpapers to list
+let listed = 0;      // how many wallpapers to list, except under Review. It grows as the user scrolls down
+let seenTo = 0;      // how far down the user has scrolled
+let fetched = "";    // what that list was when the app was last asked for it
 let round = 0;       // goes up when the page is emptied, so late answers can be ignored
 let updating = false;
 let focusFirst = false;
@@ -20,6 +22,7 @@ const undoable = []; // earlier decisions, newest last: [{id: decision, ...}, ..
 const galleries = new Map(); // car: {coming, rest}, how many of its photos are still on their way, for the full-screen view
 let waiting = false; // its middle is empty until the next photo of the car is there
 const NEXT_CARS = 4; // whose first photos the app gets ready meanwhile
+const MORE = 60; // wallpapers to add at a time to a list that the user scrolls through
 const LOOK_AHEAD = 10; // wallpapers to have ready after the one that is open in the full-screen view
 
 // ---------- Talking to the app ----------
@@ -50,12 +53,18 @@ async function update() {
     if (!screenTold || !app.screen.page) await tellScreen();
     if (view === "statistics" && !statistics) statistics = await ask("/api/statistics");
     if (!inList()) return paint();
-    let wanted = inPages() ? app.batch : listed;
+    listed ||= view === "hidden" ? app.batch : MORE;
+    let wanted = view === "review" ? app.batch : listed;
     if ($("preview").open) wanted = Math.max(wanted, current + 1 + LOOK_AHEAD); // the full-screen view does not stop at the end of a page
-    if (cards.length < wanted || cards.some(isSaving) || $("preview").open) {
+    const list = JSON.stringify([view, round, changes, wanted, app.counts]);
+    const news = view === "review" || list !== fetched; // a long list is not sent again and again if nothing happened
+    if (news && (cards.length < wanted || $("preview").open) || cards.some(isSaving)) {
       const asOf = changes;
       const found = await ask(`/api/cards?view=${view}&limit=${wanted}`);
-      if (thisRound === round && asOf === changes) merge(found, wanted);
+      if (thisRound === round && asOf === changes) {
+        merge(found, wanted);
+        fetched = list;
+      }
       if (inPages() && cards.some(isSaving)) { // these are no longer on the list that this page shows
         const approved = await ask(`/api/cards?view=approved&limit=${cards.length}`);
         if (thisRound === round && asOf === changes) merge(approved, 0);
@@ -63,6 +72,7 @@ async function update() {
     }
     if (thisRound === round) paint();
     updateGallery();
+    setTimeout(moreIfNear); // when this update is over
   } catch (error) {
     showTrouble(error.message);
   } finally {
@@ -70,6 +80,21 @@ async function update() {
   }
   if (thisRound !== round) update(); // the page was emptied meanwhile
 }
+
+/** Load more of a long list before the user gets to its end. */
+function moreIfNear() {
+  seenTo = Math.max(seenTo, window.scrollY + window.innerHeight);
+  if (app && (view === "hidden" || inFraming())) paintSeen();
+  if (updating || view === "review" || !inList() || !listed || cards.length < listed) return; // or there are no more
+  if ($("end").getBoundingClientRect().top > 2 * window.innerHeight) return;
+  listed = cards.length + MORE;
+  update();
+}
+window.addEventListener("scroll", moreIfNear, { passive: true });
+window.addEventListener("resize", moreIfNear);
+
+/** What the user has had on the screen. More may be loaded below, which must not be rejected unseen. */
+const seen = () => (view === "review" ? cards : cards.filter(({ node }) => node.getBoundingClientRect().top + window.scrollY < Math.max(seenTo, window.innerHeight)));
 
 function merge(found, wanted) {
   const shown = new Map(cards.map((card) => [card.data.id, card]));
@@ -340,7 +365,7 @@ function toNextUnframed() {
 }
 
 async function frameAll() {
-  await frame(cards.filter(({ data }) => data.decision === "approved" && !data.framed));
+  await frame(seen().filter(({ data }) => data.decision === "approved" && !data.framed));
   emptyPage();
 }
 
@@ -398,7 +423,7 @@ async function undo() {
 
 async function nextPage() {
   if (!inPages() || !cards.length) return;
-  await decide(cards.filter(({ data }) => data.decision === "new"), "rejected");
+  await decide(seen().filter(({ data }) => data.decision === "new"), "rejected");
   focusFirst = true;
   emptyPage();
 }
@@ -407,6 +432,7 @@ async function nextPage() {
 
 function emptyPage() {
   round += 1;
+  listed = seenTo = 0;
   $("preview").close();
   cards = [];
   current = 0;
@@ -427,7 +453,6 @@ function aim(image, { cut, centered, size }) {
 
 function show(name) {
   view = name;
-  listed = 60;
   statistics = null;
   document.body.dataset.view = name;
   emptyPage();
@@ -445,6 +470,7 @@ function addCard(data, index = cards.length) {
   link.title = `Open this ${data.group} on ${data.site}`;
   paintSize(node.querySelector(".size"), data);
   const image = node.querySelector("img");
+  if (view !== "review") image.loading = "lazy"; // these lists can be long
   image.src = `/thumb/${data.id}`;
   aim(image, data);
   image.addEventListener("click", () => { here(); openPreview(); });
@@ -577,23 +603,30 @@ function paint() {
   showTrouble(app.trouble || (counts.failed && view !== "approved"
     ? `${counts.failed} approved ${counts.failed === 1 ? "wallpaper" : "wallpapers"} could not be saved. See Approved.` : ""));
 
-  const undecided = cards.filter(({ data }) => data.decision === "new").length;
-  $("next").hidden = !cards.length;
-  $("next").textContent = undecided === 0 ? "Next page"
-    : undecided === 1 ? "Reject the one left and go on"
-    : undecided === cards.length ? `Reject all ${undecided} and go on` : `Reject the other ${undecided} and go on`;
+  paintSeen();
   for (const hint of document.querySelectorAll(".for-window")) hint.hidden = !app.window;
   const cars = view === "review" ? undecidedCars().length : 0;
-  const unframed = inFraming() ? cards.filter(({ data }) => data.decision === "approved" && !data.framed).length : 0;
-  $("frame-all").hidden = !unframed;
-  $("frame-all").textContent = unframed === 1 ? "This one looks good" : `All ${unframed} on this page look good`;
+  const allLeft = cards.every(({ data }) => data.decision === "new");
   $("a-does").textContent = inFraming() ? "looks good" : "approve";
   $("x-does").textContent = inFraming() ? "remove" : "reject";
   $("skip-others").hidden = !cars;
-  $("skip-others").textContent = cars === 1 ? "Skip the one left" : undecided === cards.length ? `Skip all ${cars}` : `Skip the other ${cars}`;
+  $("skip-others").textContent = cars === 1 ? "Skip the one left" : allLeft ? `Skip all ${cars}` : `Skip the other ${cars}`;
   paintFiltering();
   paintEnd();
   if ($("preview").open) paintRoll();
+}
+
+/** The buttons that decide about everything the user has seen of this list. */
+function paintSeen() {
+  const here = seen(), undecided = here.filter(({ data }) => data.decision === "new").length;
+  $("next").hidden = !cards.length;
+  $("next").textContent = undecided === 0 ? "Next page"
+    : undecided === 1 ? "Reject the one left and go on"
+    : here.length < cards.length ? `Reject the ${undecided} seen so far and go on`
+    : undecided === cards.length ? `Reject all ${undecided} and go on` : `Reject the other ${undecided} and go on`;
+  const unframed = inFraming() ? here.filter(({ data }) => data.decision === "approved" && !data.framed).length : 0;
+  $("frame-all").hidden = !unframed;
+  $("frame-all").textContent = unframed === 1 ? "This one looks good" : here.length < cards.length ? `The ${unframed} seen so far look good` : `All ${unframed} on this page look good`;
 }
 
 function paintViews() {
@@ -670,8 +703,8 @@ function paintEnd() {
       framing: "Nothing to check. Approved wallpapers that do not fit your screen show up here, unless you already saw their framing with Space.",
       rejected: "Nothing rejected yet.",
     }[view];
-  } else if (!inPages() && counts[view] > cards.length) {
-    button = "Show more";
+  } else if (view !== "review" && cards.length >= listed && counts[view] > cards.length) {
+    text = "Loading more…";
   }
   $("end-text").textContent = text;
   $("end-button").textContent = button;
@@ -1461,8 +1494,7 @@ for (const [id, name] of [["hide-white", "hide_white"], ["only-wide", "only_wide
 $("open-folder").addEventListener("click", () => act(() => ask("/api/open-folder", {})));
 $("retry").addEventListener("click", () => act(async () => { await ask("/api/retry", {}); emptyPage(); }));
 $("end-button").addEventListener("click", () => act(async () => {
-  if (view === "review") await ask("/api/carry-on", {});
-  else listed += 60;
+  await ask("/api/carry-on", {});
   await update();
 }));
 $("preview-approve").addEventListener("click", () => act(() => decideCurrent("approved")));
