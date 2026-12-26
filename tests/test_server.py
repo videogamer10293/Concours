@@ -152,11 +152,17 @@ class TheLocalServer(unittest.TestCase):
         self.assertEqual(self.post("/api/save-backup", {}).json(), {"saved": None})
         self.assertEqual(list(data.glob("backup-*")), [])
 
+    def test_the_update_button_starts_the_update(self):
+        self.assertEqual(self.post("/api/update", {}).status_code, 404)
+        self.server.picker.updater = mock.Mock(**{"state.return_value": {}})
+        self.assertEqual(self.post("/api/update", {}).status_code, 200)
+        self.server.picker.updater.start.assert_called_once_with()
+
     def test_gives_the_photos_of_one_car(self):
         card, = self.get("/api/cards?view=review&limit=24").json()
         found = self.get(f"/api/gallery?view=review&car={card['car']}").json()
         self.assertEqual(([one["id"] for one in found["cards"]], found["coming"]), ([card["id"]], 2))
-        for wrong in ("view=approved&car=1", "view=review&car=x", "view=review"):
+        for wrong in ("view=approved&car=1", "view=review&car=x", "view=review", "view=review&car=1&next=x"):
             self.assertEqual(self.get(f"/api/gallery?{wrong}").status_code, 400, wrong)
 
     def test_other_websites_cannot_use_it(self):

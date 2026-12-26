@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import unquote, urlsplit
 
-import requests
 from PIL import Image
 
 from . import __version__, backup, looks, slideshow, updates
@@ -29,7 +28,10 @@ BATCH = 24                     # wallpapers on one page
 AHEAD = 60                     # the most to have ready. Fewer are enough for someone who decides slowly: one page, and
 PACE = 60                      # as many more as were decided in this many seconds
 MOST_IN_GALLERY = 1000         # photos of one car for the page
-IN_SIGHT = 3                   # photos of the car in the middle of the full-screen view: that one and the two below
+FIRST_FEW = 4                  # photos to have ready of the car in the middle of the full-screen view, and of the next few cars
+NEXT_FEW = 10                  # and then of the very next ones, because a long gallery is decided on faster than it loads
+VERY_NEXT = 2
+WATCHED_AHEAD = 16             # and once the user decides about it. That is enough for as long as a slow list takes
 WATCHED = 5                    # seconds after which the app takes it that nobody looks at that car any more
 FOLLOWING = 8                  # how many more photos of the cars that the user opened to have ready at least
 UNATTENDED = 200               # requests to make for the review page before the user does something again
@@ -57,10 +59,10 @@ REASONS = {"have": "You already have this one", "white": "White background", "no
 class Picker:
     def __init__(self, data: Path, sites: list[Site], model: Model, default_folder: Path, home: Path | None = None,
                  runtime: Path | None = None, screens: Callable[[], list[tuple[int, int]]] = list,
-                 github: requests.Session | None = None):
+                 updater: updates.Updater | None = None):
         """`home` is the app's folder, if it may be moved. Folders and files inside it are remembered from there.
-        `screens` finds the resolutions of this computer's screens, if it can. `github` is for finding new versions."""
-        self.home, self.data, self.github = home, data, github
+        `screens` finds the resolutions of this computer's screens, if it can. `updater` is for new versions of the app."""
+        self.home, self.data, self.updater = home, data, updater
         self.thumbs = data / "thumbs"
         self.thumbs.mkdir(parents=True, exist_ok=True)
         self.sites = {site.name: site for site in sites}
@@ -80,6 +82,7 @@ class Picker:
         self.last_turn: dict[str, int] = {}  # which request was the last one to each website
         self.turns = Counter()     # how often that was
         self.watched = 0, 0.0      # the car in the middle of the full-screen view, and when the page last said so
+        self.upcoming: list[int] = []  # the cars after it, in the order of the page
         self.loading = Counter()   # thumbnails that are on their way from each website
         self.failures = Counter()  # failed tries per wallpaper since the app started
         self.problems: dict[str, str] = {}  # what went wrong in each worker, until it works again
@@ -230,8 +233,8 @@ class Picker:
             "ahead": self.ahead,
             "unattended": UNATTENDED,
             "version": __version__,
-            "update": ({"version": update["version"], "link": updates.link(update["version"])}
-                       if settings["updates"] and update and update["version"] not in (None, skipped)
+            "update": ({"version": update["version"], "link": updates.link(update["version"])} | self.updater.state()
+                       if self.updater and settings["updates"] and update and update["version"] not in (None, skipped)
                        and updates.is_newer(update["version"], __version__) else None),
             "choosing": self.library.likely_first(),  # whether the order is by what the user likes
             "slideshow": slideshow.AVAILABLE,
@@ -276,15 +279,16 @@ class Picker:
         """The brands whose lists are read."""
         return self.library.settings()["brands"] or [ALL_BRANDS]
 
-    def gallery(self, view: str, car: int) -> dict:
+    def gallery(self, view: str, car: int, upcoming: list[int] | None = None) -> dict:
         """The undecided photos of the car in the middle of the full-screen view, which stay together there. They are
-        loaded before anything else. `coming` says how many are worth waiting for."""
+        loaded before anything else. `coming` says how many are worth waiting for. `upcoming` are the cars after it: while
+        one website has a long gallery to deliver, the others can get theirs ready."""
         found = self.library.gallery(car, self.model_in_use)
         site = self.sites.get(found["site"])
         coming = found["coming"] if view == "review" and site in self._chosen("review") and not site.rest_left() else 0
         if view == "review":
-            before, self.watched = self._watched(), (car, time.monotonic())
-            if before != car:
+            before, self.watched, self.upcoming = (self._watched(), self.upcoming), (car, time.monotonic()), upcoming or []
+            if before != (car, self.upcoming):
                 self.carry_on()
         return {"cards": self.cards(view, MOST_IN_GALLERY, car), "coming": coming, "rest": found["rest"] if coming else None}
 
@@ -383,9 +387,9 @@ class Picker:
         """Ask GitHub once a day for the number of the newest version. That is all the app does about it, besides telling."""
         settings = self.library.settings()
         checked = (settings["update"] or {}).get("checked", 0)
-        if (self.github and settings["updates"] and not 0 <= time.time() - checked < UPDATES_AFTER
+        if (self.updater and settings["updates"] and not 0 <= time.time() - checked < UPDATES_AFTER
                 and time.monotonic() - self.no_answer >= UPDATES_RETRY):
-            version = updates.newest(self.github)
+            version = updates.newest(self.updater.session, self.updater.api)
             if version:
                 self.library.change_settings({"update": {"checked": time.time(), "version": version}})
             else:
@@ -587,6 +591,8 @@ class Picker:
         # Each has a share of the page ready, also if another one has a long queue
         if chosen and (ready(site) < BATCH // len(sites) or ready(*sites) < BATCH) and self._try(site, self._load):
             return True
+        if chosen and self._try(site, self._load_upcoming):
+            return True
         return self._save_one(site) or chosen and ready(*sites) < self.ahead and self._try(site, self._load)
 
     def _try(self, site: Site, action, *arguments, **options) -> bool:
@@ -725,13 +731,21 @@ class Picker:
         return next((one for one in self.library.brands() if one["id"] == brand), None)
 
     def _load_watched(self, site: Site) -> bool:
-        """The next photo of the car that the user looks at: only what is in sight, and more once the user has decided about one."""
-        car = self._watched()
+        """The next photo of the car that the user looks at: only a few, and more once the user has decided about one."""
+        return self._load_of_car(site, self._watched(), FIRST_FEW)
+
+    def _load_upcoming(self, site: Site) -> bool:
+        """The first photos of the next cars, and then some more of the very next ones."""
+        cars = self.upcoming if self._watched() else []
+        return (any(self._load_of_car(site, car, FIRST_FEW) for car in cars)
+                or any(self._load_of_car(site, car, NEXT_FEW) for car in cars[:VERY_NEXT]))
+
+    def _load_of_car(self, site: Site, car: int | None, enough: int) -> bool:
         wallpaper = car and self.loaded < UNATTENDED and self.library.next_of_car(car, [site.name])
         if not wallpaper:
             return False
         found = self.library.gallery(car, self.model_in_use)
-        if found["here"] + found["unlooked"] >= (FOLLOWING if found["opened"] else IN_SIGHT):
+        if found["here"] + found["unlooked"] >= (WATCHED_AHEAD if found["opened"] else enough):
             return False
         self._fetch_thumbnail(site, wallpaper)
         with self.changed:

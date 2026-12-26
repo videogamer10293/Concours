@@ -14,7 +14,7 @@ from pathlib import Path
 
 import requests
 
-from . import backup, window
+from . import backup, updates, window
 from .alphacoders import AlphaCoders
 from .model import Model
 from .picker import Picker
@@ -50,7 +50,16 @@ def main() -> None:
     options.add_argument("--port", type=int, default=8765, help="where the page is served (default: 8765)")
     options.add_argument("--data", type=Path, default=HOME / "data", help="where the app keeps its own files")
     options.add_argument("--close", action="store_true", help=argparse.SUPPRESS)  # for the installer: close the app
+    # A version that updates itself starts the next one with this, so it must stay as it is. See updates.py
+    options.add_argument("--finish-update", type=Path, help=argparse.SUPPRESS)
+    options.add_argument("--updates-from", help=argparse.SUPPRESS)  # for the checks of the packages: something on this computer
     chosen = options.parse_args()
+    if chosen.finish_update:
+        if PACKAGED and (chosen.finish_update / Path(sys.executable).name).is_file():
+            updates.finish(chosen.finish_update, sys.argv[3:], window.close_running, window.tell)
+        return None
+    if chosen.updates_from and not chosen.updates_from.startswith("http://127.0.0.1:"):
+        options.error("--updates-from only takes an address on this computer")
     if chosen.close:
         return window.close_running(sys.executable) if PACKAGED else None  # else this would be every Python program
     own_window = not (chosen.browser or chosen.no_browser)
@@ -62,7 +71,7 @@ def main() -> None:
     if sys.stdout is None:  # started without a terminal, so keep messages and errors in a file
         sys.stdout = sys.stderr = open(data / "app.log", "a", encoding="utf-8", buffering=1)
     try:
-        run(chosen.port, data, own_window, open_browser=chosen.browser)
+        run(chosen.port, data, own_window, open_browser=chosen.browser, updates_from=chosen.updates_from)
     except Exception:
         traceback.print_exc()
         if not own_window:
@@ -114,17 +123,20 @@ def _cannot_stay(data: Path) -> str | None:
                 f"Move the whole folder to another place, such as Documents, and open the app there.\n\nIt is now in:\n{HOME}")
 
 
-def run(port: int, data: Path, own_window: bool, open_browser: bool) -> None:
+def run(port: int, data: Path, own_window: bool, open_browser: bool, updates_from: str | None = None) -> None:
     if PACKAGED and own_window and window.webview2_is_missing() and not window.add_webview2():
         return
     server = _server(port, own_window, open_browser)
     if not server:
         return
     backup.put_in_place(data)
+    updater = updates.Updater(requests.Session(), HOME / "data" / "update", Path(sys.executable) if PACKAGED else None,
+                              installed=not PORTABLE, options=sys.argv[1:], github=updates_from)
+    threading.Thread(target=updater.clean, daemon=True).start()
     server.picker = Picker(data, [WSupercars(), Wallhaven(), AlphaCoders(), SupercarsNet()], Model(HOME / "model", data / "model.log"),
                            default_folder=_pictures() / "Car Wallpapers", home=HOME if PORTABLE else None,
                            runtime=Path(sys._MEIPASS) / "runtime" if PACKAGED else None, screens=window.screens,
-                           github=requests.Session())
+                           updater=updater)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         server.picker.start()

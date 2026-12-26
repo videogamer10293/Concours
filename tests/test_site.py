@@ -43,8 +43,23 @@ class GoodManners(unittest.TestCase):
         answer = session.get
         session.get = lambda *a, **k: (times.append(time.perf_counter()), answer(*a, **k))[1]
         for _ in range(4):
-            client.thumbnail(THUMB)
+            client.picture(THUMB)
+            client.recent.clear()
         self.assertGreater(min(b - a for a, b in zip(times, times[1:])), 0.08)  # Windows' clock is coarse
+
+    def test_the_time_a_slow_website_takes_for_a_preview_is_part_of_the_pause(self):
+        for takes, least, most in (0, 0.18, 0.27), (0.25, 0.28, 0.4):
+            client, session = site(car(1, "2026-01-01T00:00:00"))
+            client.thumbnail(THUMB)  # and robots.txt
+            client.preview_pause, client.preview_every = 0.05, 0.2
+            times = []
+            answer = session.get
+            session.get = lambda *a, **k: (times.append(time.perf_counter()), time.sleep(takes), answer(*a, **k))[2]
+            for _ in range(4):
+                client.thumbnail(THUMB)
+            gaps = [b - a for a, b in zip(times[1:], times[2:])]
+            self.assertGreater(min(gaps), least)
+            self.assertLess(min(gaps), most)
 
     def test_takes_the_break_the_site_asks_for(self):
         client, session = site(car(1, "2026-01-01T00:00:00"))

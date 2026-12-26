@@ -17,6 +17,7 @@ from .backup import CHOSEN, BackupError
 from .picker import DECISIONS, VIEWS, Picker
 from .site import SiteError
 from .slideshow import SlideshowError
+from .updates import UpdateError
 
 NAME = "concours"
 EARLIER_NAME = "wallpaper-picker"  # until version 0.11
@@ -102,9 +103,10 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/gallery":
             query = parse_qs(url.query)
             view, car = query.get("view", [""])[0], query.get("car", [""])[0]
-            if view not in ("review", "hidden") or not re.fullmatch(r"\d{1,12}", car):
+            upcoming = query.get("next", [])
+            if view not in ("review", "hidden") or len(upcoming) > 10 or not all(re.fullmatch(r"\d{1,12}", one) for one in (car, *upcoming)):
                 raise BadRequest("Unknown list.")
-            self._json(picker.gallery(view, int(car)))
+            self._json(picker.gallery(view, int(car), [int(one) for one in upcoming]))
         else:
             raise FileNotFoundError
 
@@ -158,6 +160,12 @@ class Handler(BaseHTTPRequestHandler):
             self._json({})
         elif self.path == "/api/save-backup" and self.server.save_as:  # a browser downloads it instead
             self._json({"saved": self._save_backup()})
+        elif self.path == "/api/update" and picker.updater:
+            try:
+                picker.updater.start()
+            except UpdateError as error:
+                raise BadRequest(str(error)) from error
+            self._json(self._state())
         elif self.path == "/api/close" and self.server.close_window:
             self._json({})
             self.server.close_window()

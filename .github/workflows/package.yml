@@ -29,6 +29,18 @@ jobs:
           name: packages
           path: dist/concours-*
           if-no-files-found: error
+      - name: The same app as a later version, to check that the app can update itself
+        shell: bash
+        run: |
+          sed -i 's/__version__ = .*/__version__ = "99.0.0"/' wallpaper_picker/__init__.py
+          python package.py
+          mkdir newer && mv dist/concours-99.0.0-* newer/
+      - uses: actions/upload-artifact@v7
+        with:
+          name: later-version
+          path: newer
+          retention-days: 1
+          if-no-files-found: error
 
   check:
     needs: build
@@ -57,6 +69,13 @@ jobs:
         run: |
           gh release download v0.11.0 --repo ${{ github.repository }} --dir earlier
           ./tests/check_rename.ps1 -Earlier earlier -New dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: later-version
+          path: newer
+      - name: Check that the app can update itself
+        shell: powershell
+        run: ./tests/check_update.ps1 -Now dist -Newer newer
       - name: Take away Python and WebView2, which a new computer may not have
         shell: powershell
         run: |

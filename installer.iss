@@ -68,6 +68,8 @@ Name: "{autodesktop}\{#Shortcut}"; Filename: "{app}\{#Program}"; Tasks: desktopi
 [Run]
 Filename: "{app}\_internal\{#WebView2}"; Parameters: "/silent /install"; StatusMsg: "Installing Microsoft Edge WebView2, which shows the app's window..."; Check: WebView2IsMissing
 Filename: "{app}\{#Program}"; Description: "{cm:LaunchProgram,{#Name}}"; Flags: nowait postinstall skipifsilent
+; when the app updates itself, see updates.py. It passes on how the app was started
+Filename: "{app}\{#Program}"; Parameters: "{param:OPTIONS|}"; Flags: nowait; Check: Reopen
 
 [Code]
 const
@@ -82,6 +84,11 @@ begin
     if not RegQueryStringValue(HKCU, 'Software\' + Client, 'pv', Found) then
       Found := '';
   Result := (Found = '') or (Found = '0.0.0.0');
+end;
+
+function Reopen: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:REOPEN|0}') = '1');
 end;
 
 { The app's files cannot be replaced or removed while it is open. }

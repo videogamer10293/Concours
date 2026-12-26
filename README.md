@@ -114,13 +114,13 @@ The size in the corner of a photo is that of the picture you would get. Yellow m
 
 ## Update, move or remove it
 
-When a new version is out, a short line at the top of the app says so, with a link. Nothing is installed by itself. You can turn this off in **Settings**.
+When a new version is out, a short line at the top of the app says so. Press **Update** there, and Concours downloads it, closes, and opens again as the new version. Your choices, your wallpapers and the AI model stay as they are. Nothing is installed before you press the button, and you can turn the message off in **Settings**.
 
-Close the app before you do any of this.
+For everything else, close the app first.
 
 | | Zip file | Installer |
 | --- | --- | --- |
-| **Update** | Drag the `Concours` folder from the new zip file over yours and replace the files. Do not delete your old folder first, because your choices are in it. | Open the new setup file. |
+| **Update by hand** | Drag the `Concours` folder from the new zip file over yours and replace the files. Do not delete your old folder first, because your choices are in it. | Open the new setup file. |
 | **Move** | Move the whole folder, also to another computer. | |
 | **Remove** | Delete the folder. | Use Settings > Apps in Windows. |
 
@@ -144,6 +144,6 @@ The wallpapers themselves are not in the backup. Concours downloads any that are
 
 ## Be fair to the websites and photographers
 
-Concours loads small previews, slowly, and only a little ahead of you. It downloads a full picture only when you approve it or ask to see it, and it follows the rules that each website sets for apps. It never uses the pictures or your choices to train AI.
+Concours loads small previews, one at a time from each website, and only a little ahead of you. It downloads a full picture only when you approve it or ask to see it, and it follows the rules that each website sets for apps. It never uses the pictures or your choices to train AI.
 
 The pictures belong to their makers. Keep them for your own desktop, and do not publish them.

@@ -75,14 +75,16 @@ The app downloads only the exact files it was tried with, and compares their SHA
 
 ## How it loads from the websites
 
-- It makes one request at a time to each website, with a pause after each, and stays below the limits that Wallhaven and Alpha Coders state.
-- It loads one preview of each car or gallery first, each only once, and the others only if you do not skip it. When you look at one photo at a time, it also loads the next two of the car in the middle, so that they are there when you need them.
+- It makes one request at a time to each website, with a pause after each: a quarter of a second, or for the small previews at most about three a second. It stays below the limits that Wallhaven and Alpha Coders state.
+- It loads one preview of each car or gallery first, each only once, and the others only if you do not skip it. When you look at one photo at a time, it also gets the first four photos of that car and of the next four cars ready, and up to ten of the next two. The websites take turns on the page, so while you go through a gallery of one, the others have time for theirs.
 - It keeps 24 to 60 wallpapers ready, depending on how quickly you decide, and then waits.
 - It downloads a full picture only when you approve it or press `Space` to look at it, and only once if you do both.
 - It follows each website's `robots.txt`, takes a break when a website asks for one, and leaves it alone for an hour if it refuses a request.
 - A website that is not ticked in **Review** is not contacted, except to save a wallpaper that you approved.
 
 Once a day, the app also asks GitHub for the number of its newest version. It sends nothing about you or your choices. You can turn this off in **Settings**.
+
+When you press **Update**, it downloads that version from the project's releases on GitHub, and compares it with the SHA-256 checksum that GitHub gives for it. A file that differs is deleted and not used. The installed app then runs the new installer. The portable app replaces only its own program files, and puts the old ones back if that fails. `data`, `model` and everything else in its folder are left alone.
 
 Wallhaven and Alpha Coders are asked only for wallpapers at least as large as your screen. Supercars.net often has pictures 1920 or 2560 pixels wide and no larger ones. Those under 1400 are left out, and so are galleries for its paying members.
 

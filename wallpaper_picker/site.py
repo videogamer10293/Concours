@@ -1,7 +1,7 @@
 """What all websites have in common, above all good manners.
 
 All requests to a website go through Site._get(): one at a time, with a pause after each, so the app
-asks for less than a person browsing the same pages would.
+asks for less than a person browsing the same pages would. A browser gets all previews of a page at once.
 """
 
 from __future__ import annotations
@@ -18,7 +18,9 @@ import requests
 from . import __version__
 
 USER_AGENT = f"concours/{__version__}"
-PAUSE = 0.25  # seconds of quiet after every request
+PAUSE = 0.25           # seconds of quiet after every request
+PREVIEW_PAUSE = 0.1    # but these are enough after a small preview...
+PREVIEW_EVERY = 0.3    # ...if this long has passed since it was asked for: the time that a slow website takes counts as well
 DAY = 24 * 60 * 60
 
 
@@ -60,8 +62,9 @@ class Site:
         self.session = session or requests.Session()
         self.session.headers["User-Agent"] = USER_AGENT
         self.pause = PAUSE if pause is None else pause
+        self.preview_pause, self.preview_every = PREVIEW_PAUSE, PREVIEW_EVERY
         if pause is not None:
-            self.api_pause = pause
+            self.api_pause = self.preview_pause = self.preview_every = pause
         self.lock = threading.RLock()
         self.next_request = 0.0
         self.rest_until = 0.0
@@ -98,7 +101,7 @@ class Site:
         return page
 
     def thumbnail(self, url: str) -> bytes:
-        return self._get(url).content
+        return self._get(url, preview=True).content
 
     def picture(self, url: str) -> bytes:
         """A full-size file. The last few are kept, so undoing and approving again is not a second download."""
@@ -115,14 +118,14 @@ class Site:
 
     # ---------- Good manners ----------
 
-    def _get(self, url: str, params: dict | None = None) -> requests.Response:
+    def _get(self, url: str, params: dict | None = None, preview: bool = False) -> requests.Response:
         with self.lock:
             if self.rest_left():
                 raise SiteError(self.trouble)
             if not self._ours(url):
                 raise NotFound(f"This address does not belong to {self.title}.")
             self._check_robots_txt(url)
-            return self._ask(url, params)
+            return self._ask(url, params, preview)
 
     def _get_json(self, url: str, params: dict | None = None) -> tuple:
         """The answer, and the headers it came with."""
@@ -151,15 +154,20 @@ class Site:
         if not rules.can_fetch(USER_AGENT, url):
             raise self._rest(DAY, f"{self.title} no longer allows apps like this one (robots.txt), so it has stopped there.")
 
-    def _ask(self, url: str, params: dict | None = None) -> requests.Response:
+    def _ask(self, url: str, params: dict | None = None, preview: bool = False) -> requests.Response:
         time.sleep(max(0.0, self.next_request - time.monotonic()))
+        asked = time.monotonic()
         try:
             reply = self.session.get(url, params=params, timeout=30)
         except requests.RequestException:
             # Without the original error, because its text has the whole address, and that can have the user's key
             raise self._rest(30, f"Could not reach {self.title}. Trying again in a moment.") from None
         finally:
-            self.next_request = time.monotonic() + (self.api_pause if self.api and url.startswith(self.api) else self.pause)
+            answered = time.monotonic()
+            if preview:
+                self.next_request = max(answered + self.preview_pause, asked + self.preview_every)
+            else:
+                self.next_request = answered + (self.api_pause if self.api and url.startswith(self.api) else self.pause)
 
         if reply.status_code == 404:
             raise NotFound(f"{self.title} no longer has this file.")

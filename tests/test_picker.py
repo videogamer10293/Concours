@@ -9,6 +9,7 @@ from unittest import mock
 from PIL import Image
 
 from tests.fake_site import FERRARI, PORSCHE, FakeSession, car, photo, picture
+from wallpaper_picker import updates
 from wallpaper_picker import __version__, picker as picker_module
 from wallpaper_picker.filters import is_very_white
 from wallpaper_picker.picker import AHEAD, BATCH, Picker
@@ -173,13 +174,26 @@ class OnePhotoPerCar(PickerTest):
         self.assertEqual(self.session.asked[-1].rsplit("/", 1)[1][:3], "5-1", "before anything else")
         self.work()
         found = self.picker.gallery("review", number)
-        self.assertEqual((self.names(found["cards"]), found["coming"]), (["5-0", "5-1", "5-2"], 17), "only what is in sight")
+        self.assertEqual((self.names(found["cards"]), found["coming"]), (["5-0", "5-1", "5-2", "5-3"], 16), "only the first few")
         self.assertNotIn("5-1", self.names(self.review(100)), "the page still shows one photo of each car")
         self.decide("5-0", "rejected")
         found = self.picker.gallery("review", number)
-        self.assertEqual((len(found["cards"]), found["coming"]), (picker_module.FOLLOWING, 19 - picker_module.FOLLOWING))
+        self.assertEqual((len(found["cards"]), found["coming"]), (picker_module.WATCHED_AHEAD, 19 - picker_module.WATCHED_AHEAD))
         self.picker.decide({found["rest"]: "skipped"})  # while its next photo is on its way
         self.assertEqual(self.picker.gallery("review", number) | {"cards": []}, {"cards": [], "coming": 0, "rest": None})
+
+    def test_gets_the_first_few_photos_of_the_next_cars_ready(self):
+        self.make(*[car(n, date, wallpapers=12) for n, date in enumerate(dates(60), 1)])
+        self.work()
+        asked = self.session.count("/thumbnails/")
+        self.picker.gallery("review", self.car_of("5-0"), [self.car_of(f"{n}-0") for n in (7, 9, 11)])
+        self.work()
+        self.assertEqual([self.session.count(f"/{n}-") for n in (5, 7, 9, 11, 8)], [4, 10, 10, 4, 1])
+        self.assertEqual(self.session.count("/thumbnails/"), asked + 24)
+        self.picker.watched = 0, 0.0  # nobody looks any more
+        self.picker.upcoming = [self.car_of("8-0")]
+        self.work()
+        self.assertEqual(self.session.count("/8-"), 1)
 
     def test_does_not_wait_for_more_of_a_car_when_the_website_rests(self):
         self.three_cars()
@@ -377,10 +391,11 @@ class NewVersions(PickerTest):
 
     def ask(self, tag, ok=True):
         self.make()
-        self.picker.github = self.GitHub(tag, ok)
+        github = self.GitHub(tag, ok)
+        self.picker.updater = updates.Updater(github, self.picker.data / "update")
         for _ in range(3):
             self.picker.look_for_update()
-        self.assertEqual(self.picker.github.asked, 1, "once a day, and not again and again without an answer")
+        self.assertEqual(github.asked, 1, "once a day, and not again and again without an answer")
         return self.picker.state()["update"]
 
     def test_tells_about_a_newer_one_until_the_user_skips_it(self):
@@ -397,10 +412,11 @@ class NewVersions(PickerTest):
 
     def test_does_not_ask_if_the_user_does_not_want_it(self):
         self.make()
-        self.picker.github = self.GitHub("v99.0.0")
+        github = self.GitHub("v99.0.0")
+        self.picker.updater = updates.Updater(github, self.picker.data / "update")
         self.picker.change_settings({"updates": False})
         self.picker.look_for_update()
-        self.assertEqual((self.picker.github.asked, self.picker.state()["update"]), (0, None))
+        self.assertEqual((github.asked, self.picker.state()["update"]), (0, None))
 
 
 class SavingWallpapers(PickerTest):

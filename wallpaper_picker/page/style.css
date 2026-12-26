@@ -354,10 +354,11 @@ dialog::backdrop { background: rgb(0 0 0 / 0.65); }
 #version { margin-right: auto; }
 
 /* A new version: there, but not in the way */
-#update { display: inline-flex; align-items: center; color: var(--quiet); font-size: 14px; }
+#update { display: inline-flex; align-items: center; gap: 10px; color: var(--quiet); font-size: 14px; }
 #update[hidden] { display: none; }
 #update a { color: inherit; }
-#update button { padding: 2px 8px; border: 0; background: none; color: inherit; }
+#update-now { padding: 4px 12px; }
+#update-skip { padding: 2px 8px; border: 0; background: none; color: inherit; }
 
 .short { width: min(480px, calc(100vw - 32px)); padding: 22px; }
 .short h2 { margin-bottom: 12px; font-size: 18px; }

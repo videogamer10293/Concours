@@ -19,7 +19,7 @@
       <button type="button" data-view="statistics">Statistics</button>
     </nav>
     <div class="corner">
-      <span id="update" hidden><a id="update-link" target="_blank" rel="noopener noreferrer"></a><button type="button" id="update-skip" aria-label="Do not show this again for this version" title="Do not show this again for this version">×</button></span>
+      <span id="update" hidden><span id="update-text" role="status"></span><button type="button" id="update-now">Update</button><a id="update-link" target="_blank" rel="noopener noreferrer">What is new</a><button type="button" id="update-skip" aria-label="Do not show this again for this version" title="Do not show this again for this version">×</button></span>
       <button type="button" id="open-model" data-view="model">AI model <span class="count"></span></button>
       <button type="button" id="open-settings">Settings</button>
     </div>
@@ -270,7 +270,7 @@
         <a href="https://api.alphacoders.com/api/instructions" target="_blank" rel="noopener noreferrer">alphacoders.com</a>.
         It is kept on this computer and sent to that website only.</p>
       <label class="check"><input id="updates" type="checkbox"> Tell me when there is a new version</label>
-      <p class="quiet">The app then asks GitHub once a day for the number of the newest version. Nothing is installed by itself.</p>
+      <p class="quiet">The app then asks GitHub once a day for the number of the newest version. Nothing is installed before you press Update.</p>
       <h3>Backup</h3>
       <div class="screen">
         <a id="backup" class="button" href="/api/backup" download>Save a backup…</a>

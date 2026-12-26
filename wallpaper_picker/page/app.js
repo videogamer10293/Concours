@@ -18,6 +18,7 @@ let sending = Promise.resolve(); // decisions reach the app in the order they we
 const undoable = []; // earlier decisions, newest last: [{id: decision, ...}, ...]
 const galleries = new Map(); // car: {coming, rest}, how many of its photos are still on their way, for the full-screen view
 let waiting = false; // its middle is empty until the next photo of the car is there
+const NEXT_CARS = 4; // whose first photos the app gets ready meanwhile
 const LOOK_AHEAD = 10; // wallpapers to have ready after the one that is open in the full-screen view
 
 // ---------- Talking to the app ----------
@@ -91,6 +92,12 @@ function afterThisCar() {
   return next < 0 ? cards.length : next;
 }
 
+/** The next cars that have more than one photo. */
+function nextCars(car) {
+  const left = cards.slice(current + 1).filter(({ data }) => data.decision === "new" && data.others && data.car !== car);
+  return [...new Set(left.map(({ data }) => data.car))].slice(0, NEXT_CARS);
+}
+
 let asking = false, askAgain;
 /** In the full-screen view, the photos of a car stay together. Ask for all that are ready, and how many are on their way. */
 async function updateGallery() {
@@ -100,7 +107,7 @@ async function updateGallery() {
   const asOf = changes, thisRound = round, { car } = cards[current].data;
   let soon = true;
   try {
-    const found = await ask(`/api/gallery?view=${view}&car=${car}`);
+    const found = await ask(`/api/gallery?view=${view}&car=${car}${nextCars(car).map((next) => `&next=${next}`).join("")}`);
     if (thisRound === round && asOf === changes && $("preview").open && cards[current].data.car === car) {
       galleries.set(car, found);
       gather(found.cards);
@@ -487,8 +494,15 @@ function paintViews() {
   }
   $("update").hidden = !app.update;
   if (app.update) {
-    $("update-link").textContent = `Version ${app.update.version} is out`;
-    $("update-link").href = app.update.link;
+    const { version, link, possible, step, share, problem } = app.update;
+    const text = step === "downloading" ? `Downloading version ${version}… ${Math.floor(100 * share)}%`
+      : step === "restarting" ? "Updating. Concours closes and opens again…" : problem || `Version ${version} is out`;
+    if ($("update-text").textContent !== text) $("update-text").textContent = text;
+    $("update-now").hidden = !possible || Boolean(step);
+    $("update-now").textContent = problem ? "Try again" : "Update";
+    $("update-link").textContent = problem ? "Get it yourself" : "What is new";
+    $("update-link").href = link;
+    $("update-link").hidden = $("update-skip").hidden = Boolean(step);
   }
   if (app.restoring && !$("restore").open) askToClose();
   const { state, step, there, size } = app.setup;
@@ -1251,6 +1265,10 @@ function askToClose() {
 }
 $("restore").addEventListener("cancel", (event) => { if ($("restore-now").hidden) event.preventDefault(); });
 $("restore-close").addEventListener("click", () => act(() => ask("/api/close", {})));
+$("update-now").addEventListener("click", () => act(async () => {
+  app = await ask("/api/update", {});
+  paint();
+}));
 $("update-skip").addEventListener("click", () => act(async () => {
   app = await ask("/api/settings", { skipped_update: app.update.version });
   paint();
