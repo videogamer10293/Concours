@@ -158,6 +158,18 @@ class TheLocalServer(unittest.TestCase):
         self.assertEqual(self.post("/api/update", {}).status_code, 200)
         self.server.picker.updater.start.assert_called_once_with()
 
+    def test_a_last_question_after_the_app_has_stopped_is_no_error(self):
+        errors = io.StringIO()
+        with mock.patch("sys.stderr", errors), mock.patch.object(self.server.picker, "state", side_effect=RuntimeError("Closed")):
+            with self.assertRaises(requests.ConnectionError):
+                self.get("/api/state")
+            self.assertIn("Closed", errors.getvalue())
+            errors.truncate(0)
+            self.server.picker.stopping = True
+            with self.assertRaises(requests.ConnectionError):
+                self.get("/api/state")
+        self.assertNotIn("Closed", errors.getvalue())
+
     def test_gives_the_photos_of_one_car(self):
         card, = self.get("/api/cards?view=review&limit=24").json()
         found = self.get(f"/api/gallery?view=review&car={card['car']}").json()

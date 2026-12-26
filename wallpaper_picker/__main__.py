@@ -210,5 +210,13 @@ def _pictures() -> Path:
     return Path.home() / "Pictures"
 
 
+def end() -> None:
+    """End the packaged app at once. Everything is stored and stopped by now, except for threads that may still answer the
+    page. If one of those writes to the log while Python tidies up, Python crashes."""
+    if sys.stdout:
+        sys.stdout.flush()
+    os._exit(0)
+
+
 if __name__ == "__main__":
     main()

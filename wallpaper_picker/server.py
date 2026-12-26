@@ -56,7 +56,8 @@ class Server(ThreadingHTTPServer):
         return f"http://127.0.0.1:{self.server_port}"
 
     def handle_error(self, request, client_address):
-        if not isinstance(sys.exc_info()[1], ConnectionError):  # the browser closing a connection is normal
+        # The browser closing a connection is normal, and so is a last question of the page after the app has stopped
+        if not isinstance(sys.exc_info()[1], ConnectionError) and not (self.picker and self.picker.stopping):
             super().handle_error(request, client_address)
 
 

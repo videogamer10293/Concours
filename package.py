@@ -24,7 +24,7 @@ INNO_SHA256 = "9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732"
 WEBVIEW2 = "https://go.microsoft.com/fwlink/p/?LinkId=2124703"  # always Microsoft's newest, so it has no fixed checksum
 OLDEST_RUNTIME = 14, 40  # programs made with a newer compiler crash with older files
 NAME = "Concours"
-START = "import wallpaper_picker.__main__ as app; app.main()\n"
+START = "import wallpaper_picker.__main__ as app; app.main(); app.end()\n"
 READ_ME = f"""{NAME} {__version__}
 
 Unpack the whole zip file, for example into Documents, and open "{NAME}.exe" there. Nothing is installed.
