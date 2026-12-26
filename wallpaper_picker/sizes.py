@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 
+# Where Windows cuts a picture that has another shape than the screen, as measured: 0 is all at the end, 1 all at the start.
+# It centers a wide one, but of a tall one it takes twice as much from the bottom as from the top.
+USUAL_CUT = {"tall": 1 / 3, "wide": 1 / 2}
+
+
 def best_first(sizes, screen: tuple[int, int], highest: bool = False) -> list[str]:
     """Sizes in order of preference: sharp enough for the screen, then least cropped, then biggest.
 
@@ -20,6 +25,14 @@ def sharpness(size: str, screen: tuple[int, int]) -> float:
     """1 or more means the picture fills the screen without being enlarged."""
     width, height = _pixels(size)
     return min(width / screen[0], height / screen[1])
+
+
+def part_for(size: tuple[int, int], screen: tuple[int, int], cut: float) -> tuple[int, int, int, int]:
+    """The part of a picture that fills the screen: left, top, right and bottom."""
+    width, height = size
+    shown = min(width, round(height * screen[0] / screen[1])), min(height, round(width * screen[1] / screen[0]))
+    left, top = round((width - shown[0]) * cut), round((height - shown[1]) * cut)
+    return left, top, left + shown[0], top + shown[1]
 
 
 def _pixels(size: str) -> tuple[int, int]:

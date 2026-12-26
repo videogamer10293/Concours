@@ -9,6 +9,7 @@ import sqlite3
 import threading
 import time
 from pathlib import Path
+from typing import Callable
 
 from .model import THRESHOLD
 from .site import Car
@@ -24,9 +25,19 @@ DEFAULTS = {"brands": [],             # to show only these. Empty: all
             "highest": False,
             "only_photos": None,      # for websites that also have art. None: not until there is a model
             "without": {},            # websites that the user does not want to see, for each list
-            "alphacoders_key": None}
+            "alphacoders_key": None,
+            "likely_first": True,     # brands and websites that the user approves more often
+            "updates": True,          # look for a new version once a day
+            "update": None,           # when the app last did that, and the version it found
+            "skipped_update": None}   # the version that the user does not want to hear about
 
-VERSION = 3  # of the tables below
+# Likeliest first: it only counts the user's own decisions
+ENOUGH_DECISIONS = 30  # and so many approvals, before it changes the order. Until then the newest come first
+ENOUGH_APPROVALS = 3
+DOUBT = 10             # a brand or website is judged as if it had this many more decisions like all others
+MOST_LIFT = {"brand": 4.0, "site": 2.0}  # the most that this can multiply or divide the chance to come early
+
+VERSION = 4  # of the tables below
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS brands(id INTEGER PRIMARY KEY, name TEXT NOT NULL);
@@ -38,6 +49,7 @@ CREATE TABLE IF NOT EXISTS cars(
 CREATE UNIQUE INDEX IF NOT EXISTS cars_by_number ON cars(site, number);
 -- The brands of each car: those that wsupercars gives it, or that its title names, and the one it was searched for
 CREATE TABLE IF NOT EXISTS car_brands(brand INTEGER, car INTEGER, PRIMARY KEY(brand, car)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS car_brands_by_car ON car_brands(car);
 -- How far each brand's list on each website has been read. Everything between oldest and newest is known.
 CREATE TABLE IF NOT EXISTS progress(
     site TEXT NOT NULL, brand INTEGER NOT NULL, newest TEXT NOT NULL, oldest TEXT NOT NULL,
@@ -63,6 +75,7 @@ CREATE TABLE IF NOT EXISTS wallpapers(
     art REAL,                               -- and is it art? These two only for websites that have such pictures
     decision TEXT NOT NULL DEFAULT 'new',   -- new, approved, rejected, or skipped for the whole car
     decided REAL,
+    cut REAL,                               -- where the user put the part that fits the screen: 0 top or left, 1 bottom or right
     file TEXT,                              -- where the approved wallpaper was saved
     was_there INTEGER NOT NULL DEFAULT 0,   -- 1 if the user already had that file, so it is not the app's to delete
     problem TEXT                            -- why it could not be saved
@@ -85,6 +98,9 @@ CREATE TABLE IF NOT EXISTS filters(
     keep INTEGER NOT NULL,      -- 1: show only what matches, 0: hide what matches
     used INTEGER NOT NULL DEFAULT 1
 );
+-- How much more often than usual the user approves a brand or a website. These two are only in memory.
+CREATE TEMP TABLE IF NOT EXISTS brand_lift(brand INTEGER PRIMARY KEY, lift REAL NOT NULL);
+CREATE TEMP TABLE IF NOT EXISTS site_lift(site TEXT PRIMARY KEY, lift REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS answers(  -- the model's, to the filters of the kind picture
     wallpaper INTEGER NOT NULL, filter INTEGER NOT NULL, chance REAL NOT NULL, PRIMARY KEY(wallpaper, filter)
 ) WITHOUT ROWID;
@@ -129,22 +145,26 @@ TURNS = f"""
         FROM filtered
     ), whole AS (
         SELECT car, MAX(decision != 'new') AS opened, MIN(CASE WHEN decision != 'new' THEN decided END) AS opened_at,
-               MIN(CASE WHEN undecided AND NOT set_aside THEN position END) AS first
+               MIN(CASE WHEN undecided AND NOT set_aside THEN position END) AS first,
+               CASE WHEN :likely_first THEN drawn(car, (
+                   SELECT AVG(l.lift) FROM car_brands b CROSS JOIN brand_lift l ON l.brand = b.brand WHERE b.car = here.car)) END AS draw
         FROM here GROUP BY car
     ), turns AS (
-        SELECT here.*, opened, opened_at,
+        SELECT here.*, opened, opened_at, draw,
                undecided AND NOT set_aside AND (opened OR position = first) AS in_turn,
                thumb = 0 AND decision = 'new' AND by_title IS NULL AND (opened OR first IS NULL) AS to_fetch
         FROM here JOIN whole USING (car)
     )
 """
 # A decision that was undone comes back at the top.
-IN_ORDER = " ORDER BY t.decided IS NOT NULL DESC, t.opened DESC, t.opened_at, t.date DESC, t.car DESC, t.position"
+IN_ORDER = " ORDER BY t.decided IS NOT NULL DESC, t.opened DESC, t.opened_at, t.draw DESC, t.date DESC, t.car DESC, t.position"
 # With several websites, the page takes turns between them. By date alone, one would only follow when another is finished.
-TURN = f"ROW_NUMBER() OVER (PARTITION BY t.site, t.decided IS NOT NULL {IN_ORDER})"
+# One that the user approves more often gets more turns.
+TURN = (f"ROW_NUMBER() OVER (PARTITION BY t.site, t.decided IS NOT NULL {IN_ORDER}) "
+        "/ COALESCE((SELECT lift FROM site_lift s WHERE s.site = t.site), 1.0)")
 TAKING_TURNS = f" ORDER BY t.decided IS NOT NULL DESC, {TURN}, t.site"
 FOUND = ("copies", "have", "white", "no_car", "art", "renders", "own", "checked")
-COUNTED = ("review", "following", "unlooked", "unscored", "unseen", "hidden", "approved", "rejected", *FOUND)
+COUNTED = ("review", "following", "unlooked", "unscored", "unseen", "unseen_cars", "hidden", "approved", "rejected", *FOUND)
 
 
 class Library:
@@ -155,6 +175,7 @@ class Library:
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.create_function("has_words", 2, has_words, deterministic=True)
+        self.db.create_function("drawn", 2, drawn, deterministic=True)
         _upgrade(self.db, Path(path))
         self.db.executescript("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;" + SCHEMA + f"PRAGMA user_version = {VERSION};")
         self.remembered: dict[str, tuple] = {}  # answers that stay the same until something is written
@@ -195,7 +216,33 @@ class Library:
     def _view(self, model_in_use: bool = False) -> dict:
         settings = self.settings()
         return {name: settings[name] for name in ("hide_white", "hide_renders", "only_photos")} | {
+            "likely_first": self.likely_first(),
             "threshold": THRESHOLD, "model_in_use": model_in_use, "mixed": self.mixed}
+
+    def likely_first(self) -> bool:
+        """Whether the user wants this, and has decided about enough wallpapers for it. Looked at again every ten decisions."""
+        wanted = self.settings()["likely_first"]
+        return self._remember("lifts", (self.decisions // 10, wanted), lambda: self._weigh(wanted))
+
+    def _weigh(self, wanted: bool) -> bool:
+        """Work out how much more often than usual the user approves each brand and website."""
+        def rates(source, name):
+            return self._all(f"""SELECT {name}, COUNT(*), SUM(w.decision = 'approved') FROM wallpapers w {source}
+                                 WHERE w.decision != 'new' GROUP BY 1""")
+        sites = rates("JOIN cars c ON c.id = w.car", "c.site") if wanted else []
+        decided, approved = sum(row[1] for row in sites), sum(row[2] for row in sites)
+        enough = decided >= ENOUGH_DECISIONS and approved >= ENOUGH_APPROVALS
+        brands = rates("JOIN car_brands b ON b.car = w.car JOIN brands ON brands.id = b.brand", "b.brand") if enough else []
+
+        def lifts(rows, most):
+            usual = approved / decided if enough else 1
+            return [(name, min(max((good + DOUBT * usual) / (all_of_it + DOUBT) / usual, 1 / most), most)) for name, all_of_it, good in rows]
+        with self.lock, self.db:
+            self.db.execute("DELETE FROM brand_lift")
+            self.db.execute("DELETE FROM site_lift")
+            self.db.executemany("INSERT INTO brand_lift VALUES (?, ?)", lifts(brands, MOST_LIFT["brand"]))
+            self.db.executemany("INSERT INTO site_lift VALUES (?, ?)", lifts(sites if enough else [], MOST_LIFT["site"]))
+        return enough
 
     def _of_brands(self, sql: str) -> str:
         """Fill in which brands to look at. These are numbers from the settings, which only take brands that exist."""
@@ -440,6 +487,7 @@ class Library:
             COUNT(CASE WHEN thumb = 1 AND look IS NULL AND decision = 'new' THEN 1 END) AS unlooked,
             COUNT(CASE WHEN in_turn AND NOT scored THEN 1 END) AS unscored,
             COUNT(CASE WHEN to_fetch THEN 1 END) AS unseen,
+            COUNT(DISTINCT CASE WHEN to_fetch THEN car END) AS unseen_cars,
             COUNT(CASE WHEN aside THEN 1 END) AS hidden,
             COUNT(CASE WHEN aside AND reason = 'copy' THEN 1 END) AS copies,
             COUNT(CASE WHEN aside AND reason = 'have' THEN 1 END) AS have,
@@ -501,6 +549,35 @@ class Library:
                     self._comes_first(wallpaper, now["same_as"])
         return dropped
 
+    def set_cut(self, wallpaper: int, cut: float | None) -> bool:
+        """Which part of the picture to keep. False if it is approved already, because then it may be saved."""
+        with self.lock, self.db:
+            return bool(self.db.execute("UPDATE wallpapers SET cut = ? WHERE id = ? AND decision != 'approved'", (cut, wallpaper)).rowcount)
+
+    # ---------- Backup ----------
+
+    def copy_to(self, path: Path) -> None:
+        """A copy of everything in one file, without the user's key for Alpha Coders."""
+        copy = sqlite3.connect(path, isolation_level=None)
+        try:
+            with self.lock:
+                self.db.backup(copy)
+            copy.execute("PRAGMA journal_mode = DELETE")
+            copy.execute("DELETE FROM settings WHERE name IN ('alphacoders_key', 'update', 'largest_screen')")
+            copy.execute("VACUUM")  # or the key would still be in the unused parts of the file
+        finally:
+            copy.close()
+
+    def settle_in(self, folder: Callable[[str], str | None], picture: Callable[[str], str | None]) -> None:
+        """After a backup was restored: this may be another computer. The functions return where a folder or file is here."""
+        settings = self.settings()
+        self.change_settings({name: settings[name] and folder(settings[name]) for name in ("folder", "existing")} | {"restored": False})
+        with self.lock, self.db:
+            for row in self.db.execute("SELECT id, file FROM wallpapers WHERE file IS NOT NULL").fetchall():
+                here = picture(row["file"])
+                if here != row["file"]:  # without a file, an approved wallpaper is downloaded again
+                    self.db.execute("UPDATE wallpapers SET file = ?, was_there = was_there AND ? WHERE id = ?", (here, bool(here), row["id"]))
+
     def _comes_first(self, copy: int, first: int) -> None:
         """The user decided about a copy. If the first one is still undecided, it must not be asked about as well."""
         if self.wallpaper(first)["decision"] == "new":
@@ -537,14 +614,25 @@ def _upgrade(db: sqlite3.Connection, path: Path) -> None:
             db.execute(f"""INSERT INTO progress SELECT '{WSupercars.name}', brand, newest, oldest, finished, checked, 0, 0
                            FROM old_progress""")
             db.execute("DROP TABLE old_progress")
-        # Before version 3 there was one brand at a time, and only wsupercars said which brand a car is
-        db.execute("ALTER TABLE wallpapers ADD COLUMN have INTEGER")
-        brand = db.execute("SELECT value FROM settings WHERE name = 'brand' AND value != '0'").fetchone()
-        if brand:
-            db.execute("INSERT OR REPLACE INTO settings VALUES ('brands', ?)", (f"[{brand[0]}]",))
-        db.execute("DELETE FROM settings WHERE name = 'brand'")
-        db.execute(NAMED_IN_TITLE)
+        if version < 3:  # there was one brand at a time, and only wsupercars said which brand a car is
+            db.execute("ALTER TABLE wallpapers ADD COLUMN have INTEGER")
+            brand = db.execute("SELECT value FROM settings WHERE name = 'brand' AND value != '0'").fetchone()
+            if brand:
+                db.execute("INSERT OR REPLACE INTO settings VALUES ('brands', ?)", (f"[{brand[0]}]",))
+            db.execute("DELETE FROM settings WHERE name = 'brand'")
+            db.execute(NAMED_IN_TITLE)
+        db.execute("ALTER TABLE wallpapers ADD COLUMN cut REAL")  # version 4
         db.execute(f"PRAGMA user_version = {VERSION}")
+
+
+def drawn(car: int, lift: float | None) -> float:
+    """A car's place in a draw where a lift of 2 means twice the chance to come early. The highest comes first.
+
+    So the likeliest come first most of the time, but not all of one brand in a row, and the others still turn up.
+    It is always the same for a car as long as its lift is, so the order does not jump around.
+    """
+    luck = (car * 2654435761 % 2**32 + 0.5) / 2**32
+    return luck ** (1 / (lift or 1.0))
 
 
 @functools.lru_cache(maxsize=50_000)

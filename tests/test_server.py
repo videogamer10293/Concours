@@ -5,6 +5,7 @@ import math
 import tempfile
 import threading
 import unittest
+import zipfile
 from unittest import mock
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -54,6 +55,42 @@ class TheLocalServer(unittest.TestCase):
         self.work()
         self.assertEqual(len(self.get("/api/cards?view=review&limit=24").json()), 2)
 
+    def test_a_backup_can_be_saved_and_restored(self):
+        picker = self.server.picker
+        card = self.get("/api/cards?view=review&limit=24").json()[0]["id"]
+        self.post("/api/decide", {"decisions": {card: "rejected"}})
+        picker.library.change_settings({"alphacoders_key": "secret-key-1", "hide_white": False})
+        saved = self.get("/api/backup")
+        self.assertIn("concours-backup-", saved.headers["Content-Disposition"])
+        with zipfile.ZipFile(io.BytesIO(saved.content)) as backup:
+            self.assertNotIn(b"secret-key-1", backup.read("library.db"))
+            self.assertIn(f"thumbs/{card}.jpg", backup.namelist())
+        self.assertEqual([path.name for path in picker.data.glob("backup-*")], [])
+        self.post("/api/decide", {"decisions": {card: "new"}})
+
+        def send(content):
+            return requests.post(self.server.address + "/api/restore", data=content, headers={"Content-Type": "application/zip"}, timeout=5)
+        for wrong in (b"not a zip", saved.content[:-500]):
+            self.assertIn("not a backup", send(wrong).json()["error"])
+        self.assertEqual(self.post("/api/restore-now", {}).status_code, 400, "nothing was chosen")
+        found = send(saved.content).json()
+        self.assertEqual((found["decided"], found["approved"], found["here"]), (1, 0, 0))
+        self.assertEqual(self.post("/api/restore-now", {}).status_code, 200)
+        self.assertTrue(self.get("/api/state").json()["restoring"])
+        self.assertEqual(len(self.get("/api/cards?view=rejected&limit=24").json()), 0, "not before the next start")
+
+    def test_only_shows_what_the_slideshow_of_windows_does(self):
+        with mock.patch("wallpaper_picker.slideshow.status", return_value={"running": True, "folder": "elsewhere", "minutes": 60, "shuffle": True}), \
+                mock.patch("wallpaper_picker.slideshow.start") as start:
+            self.assertEqual(self.get("/api/slideshow").json()["ours"], False)
+            self.assertIn("Approve one first", self.post("/api/slideshow", {"minutes": 60}).json()["error"])
+            self.server.picker.folder.mkdir()
+            (self.server.picker.folder / "car.jpg").touch()
+            self.assertEqual(self.post("/api/slideshow", {"minutes": 7}).status_code, 400)
+            start.assert_not_called()
+            self.assertEqual(self.post("/api/slideshow", {"minutes": 10}).status_code, 200)
+            start.assert_called_once_with(self.server.picker.folder, 10)
+
     def test_the_page_tells_which_screen_it_is_on(self):
         self.assertIsNone(self.get("/api/state").json()["screen"]["page"])
         state = self.post("/api/screen", {"size": [2560, 1440]}).json()
@@ -85,6 +122,21 @@ class TheLocalServer(unittest.TestCase):
         self.assertTrue(self.get("/api/state").json()["window"])
         self.assertEqual(self.post("/api/full-screen", {}).status_code, 200)
         self.server.full_screen.assert_called_once_with()
+
+    def test_the_window_asks_where_to_save_a_backup(self):
+        self.assertEqual(self.post("/api/save-backup", {}).status_code, 404)  # a browser downloads it
+        data = self.server.picker.data
+        with tempfile.TemporaryDirectory() as folder:
+            place = Path(folder, "mine.zip")
+            self.server.save_as = mock.Mock(return_value=place)
+            self.assertEqual(self.post("/api/save-backup", {}).json(), {"saved": "mine.zip"})
+            self.assertRegex(self.server.save_as.call_args[0][0], r"^concours-backup-[\d-]+\.zip$")
+            self.assertTrue(zipfile.is_zipfile(place))
+            self.server.save_as.return_value = Path(folder, "missing", "mine.zip")
+            self.assertIn("could not be saved", self.post("/api/save-backup", {}).json()["error"])
+        self.server.save_as.return_value = None  # cancelled
+        self.assertEqual(self.post("/api/save-backup", {}).json(), {"saved": None})
+        self.assertEqual(list(data.glob("backup-*")), [])
 
     def test_other_websites_cannot_use_it(self):
         self.assertEqual(self.get("/api/state", Host="evil.example").status_code, 400)

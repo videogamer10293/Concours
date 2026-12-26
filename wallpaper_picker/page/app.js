@@ -349,6 +349,9 @@ function paint() {
   $("only-photos-choice").hidden = !mixed.length;
   $("only-photos-help").textContent = `(${mixed.join(" and ")}, uses the same model)`;
   $("only-photos").checked = settings.only_photos;
+  $("likely-first").checked = settings.likely_first;
+  $("likely-help").textContent = settings.likely_first && !app.choosing ? "(once you have decided about more)" : "";
+  $("open-slideshow").hidden = !app.slideshow;
   const inUse = app.filters.filter(({ used }) => used).length;
   $("open-filters").textContent = inUse ? `Your filters (${inUse})` : "Your filters";
   if ($("filters").open) paintFilters();
@@ -388,6 +391,12 @@ function paintViews() {
     const count = button.querySelector(".count");
     if (count) count.textContent = app.counts[button.dataset.view] || "";
   }
+  $("update").hidden = !app.update;
+  if (app.update) {
+    $("update-link").textContent = `Version ${app.update.version} is out`;
+    $("update-link").href = app.update.link;
+  }
+  if (app.restoring && !$("restore").open) askToClose();
   const { state, step, there, size } = app.setup;
   if (state === "working" && step !== "removing" && there < size) {
     $("open-model").querySelector(".count").textContent = `${Math.floor(100 * there / size)}%`;
@@ -456,7 +465,7 @@ function showTrouble(text) {
 
 let toastTimer;
 function say(text) {
-  ($("preview").open ? $("preview") : document.body).append($("toast")); // an open dialog covers the rest of the page
+  (document.querySelector("dialog[open]") ?? document.body).append($("toast")); // an open dialog covers the rest of the page
   $("toast").textContent = text;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { $("toast").textContent = ""; }, 5000);
@@ -560,11 +569,13 @@ function skipOrForward() {
 
 // Space shows the picture that would be downloaded, until the user decides about it or goes back with Space or Escape.
 let fullOf = null; // the wallpaper that is shown like this
+let cut = null; // where the part is that fits the screen: 0 top or left, 1 bottom or right. null: where Windows puts it
 
 async function openFull() {
   const { data } = cards[current];
   if (fullOf === data.id) return closeFull();
   fullOf = data.id;
+  cut = data.cut;
   $("full").hidden = false;
   $("preview").classList.add("full", "loading");
   $("full-picture").src = `/thumb/${data.id}`; // until the real one is there
@@ -577,8 +588,9 @@ async function openFull() {
     await picture.decode();
     if (fullOf !== data.id) return; // the user went on
     $("full-picture").src = picture.src;
-    $("full-status").textContent = size.replace("x", " × ");
+    $("full-status").dataset.size = size.replace("x", " × ");
     $("preview").classList.remove("loading");
+    paintCut();
   } catch (error) {
     if (fullOf !== data.id) return;
     closeFull();
@@ -586,10 +598,101 @@ async function openFull() {
   }
 }
 
+/** What the screen does not show of a picture with another shape. `along` is the side that is too long for it. */
+function shapes() {
+  const picture = $("full-picture"), { naturalWidth: width, naturalHeight: height } = picture;
+  if (!width || $("preview").classList.contains("loading")) return null;
+  const [across, down] = app.settings.screen;
+  const tall = width / height < across / down;
+  const share = tall ? (width * down) / across / height : (height * across) / down / width; // the part that is shown
+  const scale = Math.min(picture.clientWidth / width, picture.clientHeight / height);
+  return { tall, share, scale, width, height, left: (picture.clientWidth - width * scale) / 2, top: (picture.clientHeight - height * scale) / 2 };
+}
+const usualCut = ({ tall }) => app.usual_cut[tall ? "tall" : "wide"];
+const cutsOff = (shape) => shape && shape.share < 0.995;
+
+/** Darken what the screen would not show. */
+function paintCut() {
+  const shape = shapes();
+  $("shown").hidden = !cutsOff(shape);
+  const movable = cutsOff(shape) && cards[current]?.data.decision !== "approved";
+  $("full").classList.toggle("movable", movable);
+  if (!shape) return;
+  const text = [$("full-status").dataset.size];
+  if (cutsOff(shape)) {
+    const { tall, share, scale, width, height, left, top } = shape;
+    const start = (cut ?? usualCut(shape)) * (1 - share);
+    Object.assign($("shown").style, {
+      left: `${left + (tall ? 0 : start * width * scale)}px`, top: `${top + (tall ? start * height * scale : 0)}px`,
+      width: `${width * scale * (tall ? 1 : share)}px`, height: `${height * scale * (tall ? share : 1)}px`,
+    });
+    text.push(`${Math.round(100 * (1 - share))}% of the ${tall ? "height" : "width"} does not fit your screen`);
+    if (movable) text.push(`drag it or press Shift + ${tall ? "↑ ↓" : "← →"} to choose the part`);
+  }
+  $("full-status").textContent = text.join(" · ");
+}
+
+/** `by`: how far to move, as a share of what is cut off. It stops for a moment where Windows would put it. */
+function moveCut(by) {
+  const shape = shapes();
+  if (!cutsOff(shape)) return;
+  if (cards[current].data.decision === "approved") return say("This one is approved already. Undo that first, and then choose the part to keep.");
+  const usual = usualCut(shape), before = cut ?? usual;
+  const now = Math.min(Math.max(before + by, 0), 1);
+  cut = Math.abs(now - usual) < 0.001 || (before - usual) * (now - usual) < 0 ? null : now;
+  paintCut();
+}
+
+function cutWithKey(key) {
+  const shape = shapes();
+  const direction = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[key];
+  if (shape && ["ArrowUp", "ArrowDown"].includes(key) === shape.tall) moveCut(direction / 12);
+}
+
+/** Tell the app before a decision about the same wallpaper gets there. */
+function keepCut(id) {
+  const card = cards.find(({ data }) => data.id === id);
+  if (!card || (card.data.cut ?? null) === cut || card.data.decision === "approved") return;
+  card.data.cut = cut;
+  changes += 1;
+  const sent = sending.then(() => ask("/api/cut", { id, cut: card.data.cut }));
+  sending = sent.catch(() => {});
+  sent.catch((error) => say(error.message)).finally(() => { changes += 1; });
+}
+
+let drag = null; // {x, y, moved} while the mouse button is down
+$("full").addEventListener("pointerdown", (event) => {
+  drag = { x: event.clientX, y: event.clientY, moved: false };
+  $("full").setPointerCapture(event.pointerId);
+});
+$("full").addEventListener("pointermove", (event) => {
+  const shape = drag && shapes();
+  if (!drag) return;
+  if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5) return;
+  drag.moved = true;
+  $("full").classList.add("moving");
+  if (cutsOff(shape)) {
+    const { tall, share, scale, width, height } = shape;
+    const room = (1 - share) * scale * (tall ? height : width);
+    moveCut((tall ? event.clientY - drag.y : event.clientX - drag.x) / room);
+  }
+  [drag.x, drag.y] = [event.clientX, event.clientY];
+});
+for (const end of ["pointerup", "pointercancel"]) {
+  $("full").addEventListener(end, () => {
+    if (end === "pointerup" && drag && !drag.moved) closeFull();
+    drag = null;
+    $("full").classList.remove("moving");
+  });
+}
+window.addEventListener("resize", () => { if (fullOf !== null) paintCut(); });
+
 function closeFull() {
   if (fullOf === null) return;
+  keepCut(fullOf);
   fullOf = null;
-  $("full").hidden = true;
+  $("full").hidden = $("shown").hidden = true;
+  $("full").classList.remove("movable", "moving");
   $("full-picture").removeAttribute("src");
   $("preview").classList.remove("full", "loading");
   paintKeys();
@@ -602,7 +705,6 @@ function paintKeys() {
 }
 
 const goBack = () => (fullOf === null ? $("preview").close() : closeFull());
-$("full").addEventListener("click", closeFull);
 $("preview").addEventListener("cancel", (event) => { // Escape, if it did not come as a key
   event.preventDefault();
   goBack();
@@ -809,7 +911,8 @@ $("open-filters").addEventListener("click", () => {
   $("filter-words").focus();
 });
 $("filters-close").addEventListener("click", () => $("filters").close());
-for (const id of ["settings", "filters", "brands"]) {
+const DIALOGS = ["settings", "filters", "brands", "slideshow", "restore"];
+for (const id of DIALOGS) {
   // Otherwise the button that opened it keeps the focus, and Space opens it again.
   $(id).addEventListener("close", () => document.activeElement.blur());
 }
@@ -883,6 +986,7 @@ async function openSettings(field) {
   $("existing-input").value = app.settings.existing;
   paintExisting();
   $("highest").checked = app.settings.highest;
+  $("updates").checked = app.settings.updates;
   $("screen-automatic").textContent = `Automatic (${app.screen.largest.join(" × ")})`;
   $("screen-size").value = app.screen.chosen ? app.settings.screen.join("x") : "automatic";
   if ($("screen-size").selectedIndex < 0) $("screen-size").value = "custom";
@@ -927,7 +1031,7 @@ $("settings-cancel").addEventListener("click", () => $("settings").close());
 $("settings-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   try {
-    const changes = { folder: $("folder-input").value.trim(), existing: $("existing-input").value.trim() || null, highest: $("highest").checked };
+    const changes = { folder: $("folder-input").value.trim(), existing: $("existing-input").value.trim() || null, highest: $("highest").checked, updates: $("updates").checked };
     if (!changes.highest) changes.screen = $("screen-size").value === "automatic" ? null : [Number($("screen-width").value), Number($("screen-height").value)];
     const key = $("alphacoders-key").value.trim();
     if (key || removeKey) changes.alphacoders_key = key || null;
@@ -937,6 +1041,103 @@ $("settings-form").addEventListener("submit", async (event) => {
     $("settings-error").textContent = error.message;
   }
 });
+
+// ---------- Slideshow ----------
+
+const every = (minutes) => (minutes === 1 ? "minute" : minutes < 60 ? `${minutes} minutes` : minutes === 60 ? "hour" : minutes < 1440 ? `${minutes / 60} hours` : "day");
+
+async function openSlideshow() {
+  const now = await ask("/api/slideshow");
+  paintSlideshow(now);
+  $("slideshow-minutes").replaceChildren(...now.intervals.map((minutes) => new Option(every(minutes), minutes)));
+  $("slideshow-minutes").value = now.intervals.includes(now.minutes) ? now.minutes : 60;
+  $("slideshow-error").textContent = "";
+  if (!$("slideshow").open) $("slideshow").showModal();
+}
+
+function paintSlideshow({ running, ours, folder, minutes, shuffle }) {
+  $("slideshow-now").textContent = !running ? "Your desktop shows no slideshow now."
+    : `Windows ${shuffle ? "shuffles" : "shows"} ${ours ? "your approved wallpapers" : folder || "pictures that you selected"} now, with a new one every ${every(minutes)}.`;
+  $("slideshow-start").textContent = running && ours ? "Save" : "Start the slideshow";
+}
+
+$("open-slideshow").addEventListener("click", () => act(openSlideshow));
+$("slideshow-close").addEventListener("click", () => $("slideshow").close());
+$("slideshow-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    paintSlideshow(await ask("/api/slideshow", { minutes: Number($("slideshow-minutes").value) }));
+    $("slideshow").close();
+    say(`Windows now shuffles your approved wallpapers, with a new one every ${every(Number($("slideshow-minutes").value))}.`);
+  } catch (error) {
+    $("slideshow-error").textContent = error.message;
+  }
+});
+
+// ---------- Backup and new versions ----------
+
+const amount = (count, what) => `${count.toLocaleString("en")} ${what}${count === 1 ? "" : "s"}`;
+
+$("backup").addEventListener("click", async (event) => {
+  if (!app.window) return; // a browser downloads the file by itself
+  event.preventDefault();
+  if ($("backup").classList.contains("busy")) return; // the window that asks for the place is open
+  $("backup").classList.add("busy");
+  $("settings-error").textContent = "";
+  try {
+    const { saved } = await ask("/api/save-backup", {});
+    if (saved) say(`Saved the backup as ${saved}.`);
+  } catch (error) {
+    $("settings-error").textContent = error.message;
+  } finally {
+    $("backup").classList.remove("busy");
+  }
+});
+$("choose-backup").addEventListener("click", () => $("backup-file").click());
+$("backup-file").addEventListener("change", async () => {
+  const [file] = $("backup-file").files;
+  $("backup-file").value = ""; // so that the same file can be chosen again
+  if (!file) return;
+  $("settings-error").textContent = "";
+  $("choose-backup").disabled = true;
+  $("choose-backup").textContent = "Checking the file…";
+  try {
+    const reply = await fetch("/api/restore", { method: "POST", headers: { "Content-Type": "application/zip" }, body: file });
+    const found = await reply.json();
+    if (!reply.ok) throw new Error(found.error);
+    const made = new Date(found.made * 1000).toLocaleDateString("en", { dateStyle: "long" });
+    $("restore-text").textContent = `This backup from ${made} has ${amount(found.decided, "decision")}, with ${found.approved} approved. `
+      + `It replaces your settings and the ${amount(found.here, "decision")} that are here now. `
+      + "Approved wallpapers that are not on this computer are downloaded again.";
+    $("restore-close").hidden = true;
+    $("restore-cancel").hidden = $("restore-now").hidden = false;
+    $("settings").close();
+    $("restore").showModal();
+  } catch (error) {
+    $("settings-error").textContent = error.message;
+  } finally {
+    $("choose-backup").disabled = false;
+    $("choose-backup").textContent = "Restore a backup…";
+  }
+});
+$("restore-cancel").addEventListener("click", () => $("restore").close());
+$("restore-now").addEventListener("click", () => act(async () => {
+  await ask("/api/restore-now", {});
+  askToClose();
+}));
+/** The backup is put in place when the app starts. Decisions made before that would be lost, so this stays open. */
+function askToClose() {
+  $("restore-text").textContent = "The backup is ready. Close Concours and open it again to use it.";
+  $("restore-cancel").hidden = $("restore-now").hidden = true;
+  $("restore-close").hidden = !app.window;
+  if (!$("restore").open) $("restore").showModal();
+}
+$("restore").addEventListener("cancel", (event) => { if ($("restore-now").hidden) event.preventDefault(); });
+$("restore-close").addEventListener("click", () => act(() => ask("/api/close", {})));
+$("update-skip").addEventListener("click", () => act(async () => {
+  app = await ask("/api/settings", { skipped_update: app.update.version });
+  paint();
+}));
 
 // ---------- Buttons and keys ----------
 
@@ -952,10 +1153,10 @@ async function act(action) {
 for (const button of $("views").children) button.addEventListener("click", () => show(button.dataset.view));
 $("next").addEventListener("click", () => act(nextPage));
 $("skip-others").addEventListener("click", () => act(skipOthers));
-for (const [id, name] of [["hide-white", "hide_white"], ["hide-renders", "hide_renders"], ["only-photos", "only_photos"]]) {
+for (const [id, name] of [["hide-white", "hide_white"], ["hide-renders", "hide_renders"], ["only-photos", "only_photos"], ["likely-first", "likely_first"]]) {
   $(id).addEventListener("change", (event) => {
     event.target.blur(); // so that Space opens the full-screen view again
-    if (event.target.checked && name !== "hide_white" && app.setup.state !== "ready") {
+    if (event.target.checked && ["hide_renders", "only_photos"].includes(name) && app.setup.state !== "ready") {
       event.target.checked = false;
       show("model");
       return say("This filter needs the AI model. You can set it up here.");
@@ -1004,10 +1205,14 @@ const previewKeys = {
 };
 
 document.addEventListener("keydown", (event) => {
-  if (event.ctrlKey || event.metaKey || event.altKey || ["settings", "filters", "brands"].some((id) => $(id).open)) return;
+  if (event.ctrlKey || event.metaKey || event.altKey || DIALOGS.some((id) => $(id).open)) return;
   if (event.target.closest("select, input:not([type=checkbox])")) return;
   let key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
   if (key === "s" && event.shiftKey) key = "shift s";
+  if (event.shiftKey && key.startsWith("Arrow") && fullOf !== null) { // and never a decision, also if there is nothing to move
+    event.preventDefault();
+    return cutWithKey(key);
+  }
   if ((key === " " || key === "Enter") && event.target.closest("button, a, input")) return;
   const action = ($("preview").open ? previewKeys : keys)[key];
   if (!action || (key === "F11" && !app?.window)) return; // a browser has its own full screen

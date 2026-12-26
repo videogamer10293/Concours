@@ -8,12 +8,13 @@ from unittest import mock
 from PIL import Image
 
 from tests.fake_site import FERRARI, PORSCHE, FakeSession, car, photo, picture
-from wallpaper_picker import picker as picker_module
+from wallpaper_picker import __version__, picker as picker_module
 from wallpaper_picker.filters import is_very_white
 from wallpaper_picker.picker import AHEAD, BATCH, Picker
 from wallpaper_picker.library import Library
 from wallpaper_picker.model import ModelError
 from wallpaper_picker.site import SiteError
+from wallpaper_picker.sizes import part_for
 from wallpaper_picker.wsupercars import WSupercars
 
 
@@ -288,6 +289,76 @@ class Statistics(PickerTest):
         self.assertEqual(self.picker.statistics()["websites"][0], {"name": "wsupercars", "decided": 20, "approved": 2})
 
 
+class LikeliestFirst(PickerTest):
+    def decided(self, approve):
+        """The user has decided about 60 cars of two brands, always the newest, and there are 90 more."""
+        self.make(*[car(n, date, brand=PORSCHE if n % 2 else FERRARI, wallpapers=1) for n, date in enumerate(dates(150), 1)])
+        self.picker.library.set_brands([(PORSCHE, "Porsche"), (FERRARI, "Ferrari")])
+        self.picker.change_settings({"likely_first": False})
+        self.work()
+        for _ in range(4):
+            self.picker.decide({card["id"]: "approved" if self.brand(card) in approve else "rejected" for card in self.review(15)})
+            self.work()
+        self.picker.change_settings({"likely_first": True})
+        self.work()
+
+    def brand(self, card):
+        return PORSCHE if int(card["title"].split()[1]) % 2 else FERRARI
+
+    def test_a_brand_that_is_approved_more_often_comes_earlier_but_not_alone(self):
+        self.decided([PORSCHE])
+        self.assertTrue(self.picker.state()["choosing"])
+        first = [self.brand(card) for card in self.review(20)]
+        self.assertGreater(first.count(PORSCHE), 12)
+        self.assertIn(FERRARI, first)
+        self.assertEqual(first, [self.brand(card) for card in self.review(20)], "the order stays the same")
+        self.picker.change_settings({"likely_first": False})
+        self.assertEqual([self.brand(card) for card in self.review(6)], [PORSCHE, FERRARI] * 3)
+        self.assertEqual(self.session.repeated("/thumbnails/"), [])
+
+    def test_the_newest_come_first_until_there_is_enough_to_go_by(self):
+        self.decided([])
+        self.assertFalse(self.picker.state()["choosing"], "nothing was approved")
+        self.assertEqual([self.brand(card) for card in self.review(6)], [PORSCHE, FERRARI] * 3)
+
+
+class NewVersions(PickerTest):
+    class GitHub:
+        def __init__(self, tag, ok=True):
+            self.tag, self.ok, self.asked = tag, ok, 0
+
+        def get(self, *_, **__):
+            self.asked += 1
+            return mock.Mock(ok=self.ok, json=lambda: {"tag_name": self.tag})
+
+    def ask(self, tag, ok=True):
+        self.make()
+        self.picker.github = self.GitHub(tag, ok)
+        for _ in range(3):
+            self.picker.look_for_update()
+        self.assertEqual(self.picker.github.asked, 1, "once a day, and not again and again without an answer")
+        return self.picker.state()["update"]
+
+    def test_tells_about_a_newer_one_until_the_user_skips_it(self):
+        found = self.ask("v99.0.10")
+        self.assertEqual(found["version"], "99.0.10")
+        self.assertTrue(found["link"].endswith("/releases/tag/v99.0.10"))
+        self.picker.change_settings({"skipped_update": "99.0.10"})
+        self.assertIsNone(self.picker.state()["update"])
+
+    def test_says_nothing_about_older_ones_or_without_a_clear_answer(self):
+        for tag, ok in (("v0.9.0", True), (f"v{__version__}", True), ("v99.0.0", False), ("newest <b>", True), (None, True)):
+            with self.subTest(tag):
+                self.assertIsNone(self.ask(tag, ok))
+
+    def test_does_not_ask_if_the_user_does_not_want_it(self):
+        self.make()
+        self.picker.github = self.GitHub("v99.0.0")
+        self.picker.change_settings({"updates": False})
+        self.picker.look_for_update()
+        self.assertEqual((self.picker.github.asked, self.picker.state()["update"]), (0, None))
+
+
 class SavingWallpapers(PickerTest):
     def approve_first(self):
         card = self.review(1)[0]
@@ -446,6 +517,33 @@ class SavingWallpapers(PickerTest):
                     picker = Picker(Path(temp), [], FakeModel(), Path(temp), screens=lambda: [(1920, 1080), (2560, 1440)])
                     self.assertEqual((picker.screen, picker.state()["screen"]["chosen"]), (screen, chosen))
                     picker.stop()
+
+    def test_keeps_the_part_that_the_user_chose_and_otherwise_the_whole_file(self):
+        self.make(car(1, "2026-01-01T00:00:00", wallpapers=2, sizes=("2560x1600",)))
+        self.session.real_sizes = True
+        self.work()
+        one = self.review()[0]["id"]
+        self.picker.set_cut(one, 1.0)
+        self.assertEqual(self.review()[0]["cut"], 1.0)
+        self.picker.decide({one: "approved"})
+        self.assertRaises(ValueError, self.picker.set_cut, one, 0.5)
+        self.work()
+        two = self.review()[0]["id"]
+        self.picker.decide({two: "approved"})
+        self.work()
+        cut, whole = [Image.open(self.folder / file) for file in sorted(self.files(), key=lambda name: "-cut" not in name)]
+        self.assertAlmostEqual(cut.width / cut.height, 16 / 9, 2)
+        self.assertLess(whole.width / whole.height, 1.7)
+        self.assertEqual({card["size"] for card in self.picker.cards("approved", 9)}, {self.picker.cards("approved", 9)[0]["size"]})
+        cut.close(), whole.close()
+        for wrong in (-0.1, 2, "top", True):
+            self.assertRaises(ValueError, self.picker.set_cut, two, wrong)
+
+    def test_the_part_that_fits_the_screen(self):
+        self.assertEqual(part_for((2560, 1707), (2560, 1440), 0), (0, 0, 2560, 1440))
+        self.assertEqual(part_for((2560, 1707), (1920, 1080), 1), (0, 267, 2560, 1707))
+        self.assertEqual(part_for((3440, 1440), (2560, 1440), 0.5), (440, 0, 3000, 1440))
+        self.assertEqual(part_for((3840, 2160), (2560, 1440), 0.3), (0, 0, 3840, 2160))
 
     def test_marks_wallpapers_that_are_smaller_than_the_screen(self):
         self.make(car(1, "2026-01-01T00:00:00", sizes=["1920x1080"]), car(2, "2026-01-02T00:00:00"))

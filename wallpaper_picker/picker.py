@@ -13,15 +13,16 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import unquote, urlsplit
 
+import requests
 from PIL import Image
 
-from . import __version__, looks
+from . import __version__, backup, looks, slideshow, updates
 from .filters import is_very_white
 from .library import ALL_BRANDS, COUNTED, FOUND, Library
 from .model import ART, CAR, OWN, RENDER, THRESHOLD, Model, ModelError
 from .model_setup import ModelSetup
 from .site import DAY, NotFound, Site, SiteError
-from .sizes import best_first, sharpness
+from .sizes import USUAL_CUT, best_first, part_for, sharpness
 from .wsupercars import WSupercars
 
 BATCH = 24                     # wallpapers on one page
@@ -31,6 +32,9 @@ FOLLOWING = 8                  # how many more photos of the cars that the user 
 UNATTENDED = 200               # requests to make for the review page before the user does something again
 NEW_CARS_AFTER = 12 * 60 * 60  # seconds before looking for new cars in a list again
 BRANDS_AFTER = 30 * DAY
+TO_CHOOSE_FROM = 60            # cars to know of on each website, so that the likeliest can come first
+UPDATES_AFTER = DAY            # seconds before looking for a new version of the app again...
+UPDATES_RETRY = 6 * 60 * 60    # ...or if there was no answer
 TRIES = 3
 VIEWS = ("review", "hidden", "approved", "rejected")
 DECISIONS = ("new", "approved", "rejected", "skipped")
@@ -49,10 +53,11 @@ REASONS = {"have": "You already have this one", "white": "White background", "no
 
 class Picker:
     def __init__(self, data: Path, sites: list[Site], model: Model, default_folder: Path, home: Path | None = None,
-                 runtime: Path | None = None, screens: Callable[[], list[tuple[int, int]]] = list):
+                 runtime: Path | None = None, screens: Callable[[], list[tuple[int, int]]] = list,
+                 github: requests.Session | None = None):
         """`home` is the app's folder, if it may be moved. Folders and files inside it are remembered from there.
-        `screens` finds the resolutions of this computer's screens, if it can."""
-        self.home = home
+        `screens` finds the resolutions of this computer's screens, if it can. `github` is for finding new versions."""
+        self.home, self.data, self.github = home, data, github
         self.thumbs = data / "thumbs"
         self.thumbs.mkdir(parents=True, exist_ok=True)
         self.sites = {site.name: site for site in sites}
@@ -65,6 +70,8 @@ class Picker:
         self.model = model
         self.setup = ModelSetup(model, runtime, when_tested=self._tested)
         self.default_folder = default_folder
+        self.no_answer = -float(UPDATES_RETRY)  # when GitHub last did not answer
+        self.restoring = False     # a backup waits for the next start
         self.loaded = 0            # requests made for the review page since the user last did something
         self.decided: deque[float] = deque(maxlen=AHEAD)  # when the last decisions were made
         self.last_turn: dict[str, float] = {}  # when something was last loaded from each website
@@ -80,10 +87,13 @@ class Picker:
         # Each website has a worker of its own, so while one waits for its pause, the others and the model go on
         self.threads = [threading.Thread(target=self._run, args=work, daemon=True) for work in (
             ("checks", self.check, self._until_model), ("folders", self.look_at_existing, lambda: None),
+            ("updates", self.look_for_update, lambda: 60 * 60),
             *((site.name, lambda site=site: self.load(site), lambda site=site: site.rest_left() or None) for site in sites))]
         self.screens = screens
         self.page_screen: list[int] | None = None  # the screen that the page is on, once it has told
         self._forget_guess()
+        if self.library.settings().get("restored"):
+            self.library.settle_in(self._folder_here, self._picture_here)
         self._set_up_sites()
         self.look_at_screens()
         if self.library.settings()["only_photos"] is None and model.installed:
@@ -189,7 +199,8 @@ class Picker:
         found = {view: {name: self._total(by_site, view, name) for name in FOUND} for view in ("review", "hidden")}
         filtering = self._filtering(by_site)
         settings = self.library.settings()
-        existing = settings["existing"]
+        existing, update, skipped = settings["existing"], settings.pop("update"), settings.pop("skipped_update")
+        settings.pop("restored", None)
         without, key = settings.pop("without"), settings.pop("alphacoders_key")
         screen = {"chosen": settings["screen"] is not None, "largest": settings.pop("largest_screen"), "page": self.page_screen}
         return {
@@ -215,6 +226,13 @@ class Picker:
             "ahead": self.ahead,
             "unattended": UNATTENDED,
             "version": __version__,
+            "update": ({"version": update["version"], "link": updates.link(update["version"])}
+                       if settings["updates"] and update and update["version"] not in (None, skipped)
+                       and updates.is_newer(update["version"], __version__) else None),
+            "choosing": self.library.likely_first(),  # whether the order is by what the user likes
+            "slideshow": slideshow.AVAILABLE,
+            "restoring": self.restoring,
+            "usual_cut": USUAL_CUT,
             "own_folder": self.home and str(self.home / "Wallpapers"),  # offered in Settings
         }
 
@@ -265,7 +283,7 @@ class Picker:
                 "reason": (COPIES[w["copy_of"]] if w["reason"] == "copy" else own.get(w["own"]) if w["reason"] == "own"
                            else REASONS.get(w["reason"])),
                 "car": w["car"], "opened": bool(w["opened"]), "others": w["others"], "site": site.title, "group": site.group,
-                "size": size, "small": sharpness(size, screen) < 1, "saved": bool(w["file"]), "problem": w["problem"],
+                "size": size, "small": sharpness(size, screen) < 1, "saved": bool(w["file"]), "problem": w["problem"], "cut": w["cut"],
             })
         return cards
 
@@ -288,6 +306,72 @@ class Picker:
         size, _, data = self._best_picture(self.sites[w["photo"].partition(":")[0]], w)
         return size, data
 
+    def set_cut(self, wallpaper: int, cut: float | None) -> None:
+        """Which part to keep of a picture with another shape than the screen. None: the whole file, and Windows cuts it."""
+        if cut is not None and not (type(cut) in (int, float) and 0 <= cut <= 1):
+            raise ValueError("Unknown part.")
+        if not self.library.set_cut(wallpaper, cut):
+            raise ValueError("This one is approved already. Undo that first, and then choose the part to keep.")
+
+    # ---------- Slideshow ----------
+
+    def slideshow(self) -> dict:
+        """What the desktop shows now, and whether that is the folder of approved wallpapers."""
+        now = slideshow.status()
+        ours = bool(now.get("folder")) and os.path.normcase(now["folder"]) == os.path.normcase(self.folder)
+        return now | {"ours": ours, "intervals": slideshow.INTERVALS}
+
+    def start_slideshow(self, minutes: int) -> None:
+        if minutes not in slideshow.INTERVALS:
+            raise ValueError("Unknown interval.")
+        if not self.folder.is_dir() or not any(file.suffix.lower() in PICTURES for file in self.folder.iterdir()):
+            raise ValueError(f"There are no wallpapers in {self.folder} yet. Approve one first.")
+        slideshow.start(self.folder, minutes)
+
+    # ---------- Backup ----------
+
+    def make_backup(self) -> Path:
+        """The caller deletes this file when it has been sent."""
+        target = self.data / f"backup-{time.time_ns()}.zip"
+        backup.make(self.library, self.thumbs, target)
+        return target
+
+    def check_backup(self, file: Path) -> dict:
+        """What is in the backup that the user chose, next to what is here now."""
+        done = self.library.counts().values()
+        return backup.check(file) | {"here": sum(site["approved"] + site["rejected"] for site in done)}
+
+    def restore(self, file: Path) -> None:
+        """Have the next start of the app use this backup."""
+        file.replace(self.data / backup.WAITING)
+        self.restoring = True
+
+    def _folder_here(self, folder: str) -> str | None:
+        return folder if self._find(folder).is_dir() else None
+
+    def _picture_here(self, file: str) -> str | None:
+        """Where a saved wallpaper from a backup is on this computer, if it is here."""
+        path = self._find(file)
+        for place in (path, self.folder / path.name):
+            if place.suffix.lower() in PICTURES and place.is_file():
+                return self._remember(place)
+        return None
+
+    # ---------- New versions ----------
+
+    def look_for_update(self) -> bool:
+        """Ask GitHub once a day for the number of the newest version. That is all the app does about it, besides telling."""
+        settings = self.library.settings()
+        checked = (settings["update"] or {}).get("checked", 0)
+        if (self.github and settings["updates"] and not 0 <= time.time() - checked < UPDATES_AFTER
+                and time.monotonic() - self.no_answer >= UPDATES_RETRY):
+            version = updates.newest(self.github)
+            if version:
+                self.library.change_settings({"update": {"checked": time.time(), "version": version}})
+            else:
+                self.no_answer = time.monotonic()
+        return False
+
     def decide(self, decisions: dict[int, str]) -> list[str]:
         """Record decisions and delete files that are no longer approved. Returns messages about files that stay."""
         messages = []
@@ -306,7 +390,7 @@ class Picker:
     def change_settings(self, changes: dict) -> None:
         """Check and store settings. Raises ValueError with a message for the user."""
         for name, value in changes.items():
-            if name in ("hide_white", "hide_renders", "only_photos", "highest"):
+            if name in ("hide_white", "hide_renders", "only_photos", "highest", "likely_first", "updates"):
                 valid = isinstance(value, bool)
             elif name == "without":  # {list: [websites to leave out of it]}, only for the lists that change
                 valid = (isinstance(value, dict) and set(value) <= set(VIEWS)
@@ -320,6 +404,8 @@ class Picker:
                 valid = value is None or isinstance(value, str) and Path(value).is_absolute() and Path(value).is_dir()
             elif name == "screen":
                 valid = value is None or _is_resolution(value)
+            elif name == "skipped_update":
+                valid = isinstance(value, str) and re.fullmatch(r"\d+\.\d+\.\d+", value)
             elif name == "folder":
                 valid = isinstance(value, str) and Path(value).is_absolute()
             else:
@@ -630,7 +716,11 @@ class Picker:
             return False
         lists = {} if opened else {brand: self.library.progress(site.name, brand) for brand in self._brands()}
         unread = [brand for brand, progress in lists.items() if not progress]
-        if wallpaper and not (unread and self.turns[site.name] % 4 == 0):  # with several brands, every list gets started soon
+        more = bool(unread) and self.turns[site.name] % 4 == 0  # with several brands, every list gets started soon
+        if not opened and self.turns[site.name] % 2 and self.library.likely_first():  # there should be some cars to choose from
+            known = self.library.counts(self.model_in_use).get(site.name, {}).get("unseen_cars", 0)
+            more |= known < TO_CHOOSE_FROM and any(not one or not one["finished"] for one in lists.values())
+        if wallpaper and not more:
             self._fetch_thumbnail(site, wallpaper)
         else:
             left = [brand for brand, progress in lists.items() if progress and not progress["finished"]]
@@ -687,6 +777,9 @@ class Picker:
     def _save(self, site: Site, wallpaper: dict) -> bool:
         try:
             _, address, data = self._best_picture(site, wallpaper)
+            name = _file_name(address)
+            if wallpaper["cut"] is not None:
+                name, data = f"{Path(name).stem}-cut{Path(name).suffix}", _cut(data, self.screen, wallpaper["cut"])
         except NotFound as error:
             self.library.not_saved(wallpaper["id"], str(error))
             return True
@@ -695,7 +788,7 @@ class Picker:
                 self.library.not_saved(wallpaper["id"], str(error))
             raise
         try:
-            file, was_there = _write(self.folder, _file_name(address), data)
+            file, was_there = _write(self.folder, name, data)
         except OSError as error:
             self.library.not_saved(wallpaper["id"], f"Could not write to {self.folder}: {error.strerror}.")
             return True
@@ -751,13 +844,25 @@ def _open_small(file: Path) -> Image.Image | None:
         return None
 
 
+def _cut(data: bytes, screen: tuple[int, int], cut: float) -> bytes:
+    """The part of the picture that the user chose, in the shape of the screen. It is as sharp as before, only smaller."""
+    picture = _open(data)
+    part = part_for(picture.size, screen, cut)
+    if part == (0, 0, *picture.size):
+        return data
+    file, kept = io.BytesIO(), {"icc_profile": picture.info["icc_profile"]} if picture.info.get("icc_profile") else {}
+    better = {} if picture.format == "PNG" else {"quality": 95, "subsampling": 0}
+    picture.crop(part).save(file, "PNG" if picture.format == "PNG" else "JPEG", **kept, **better)
+    return file.getvalue()
+
+
 def _saved_size(wallpaper: dict) -> str | None:
     """The size that was really saved, which the settings may no longer choose. Each size has its own file name."""
     if not wallpaper["file"]:
         return None
     saved = Path(wallpaper["file"]).stem
     sizes = {Path(_file_name(address)).stem: size for size, address in wallpaper["sizes"].items()}
-    return sizes.get(saved) or sizes.get(re.sub(r"-\d+$", "", saved))  # without the number of a second copy
+    return sizes.get(saved) or sizes.get(re.sub(r"(-cut)?(-\d+)?$", "", saved))  # without the number of a second copy
 
 
 def _file_name(address: str) -> str:

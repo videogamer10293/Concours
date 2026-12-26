@@ -34,15 +34,16 @@ button, select, input {
   color: inherit;
 }
 
-button, select, input[type="text"], input[type="number"] {
+button, .button, select, input[type="text"], input[type="number"] {
   padding: 6px 14px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--panel);
 }
 
-button { cursor: pointer; }
-button:hover { background: var(--raised); }
+.button { color: inherit; text-decoration: none; }
+button, .button { cursor: pointer; }
+:is(button, .button):hover { background: var(--raised); }
 input[type="checkbox"] { width: 17px; height: 17px; margin: 0; accent-color: var(--approve); }
 
 button.main {
@@ -278,6 +279,11 @@ dialog::backdrop { background: rgb(0 0 0 / 0.65); }
 /* The picture that would be downloaded, over the whole screen. The bar shows when the mouse is there. */
 #full { position: absolute; inset: 0; z-index: 1; background: #000; cursor: zoom-out; }
 #full img { display: block; width: 100%; height: 100%; object-fit: contain; }
+#full.movable { cursor: grab; }
+#full.moving { cursor: grabbing; }
+#shown { position: absolute; outline: 1px solid rgb(255 255 255 / 0.5); box-shadow: 0 0 0 100vmax rgb(0 0 0 / 0.72); pointer-events: none; }
+#shown[hidden] { display: none; }
+#full { overflow: hidden; }
 #full-status { position: absolute; top: 16px; right: 16px; padding: 4px 12px; border-radius: 6px; background: rgb(0 0 0 / 0.65); }
 #full-status:empty { display: none; }
 #preview.full .preview-bar { position: absolute; z-index: 2; inset: auto 0 0; opacity: 0; transition: opacity 0.2s; }
@@ -344,3 +350,19 @@ dialog::backdrop { background: rgb(0 0 0 / 0.65); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 
 #version { margin-right: auto; }
+
+/* A new version: there, but not in the way */
+#update { display: inline-flex; align-items: center; color: var(--quiet); font-size: 14px; }
+#update[hidden] { display: none; }
+#update a { color: inherit; }
+#update button { padding: 2px 8px; border: 0; background: none; color: inherit; }
+
+.short { width: min(480px, calc(100vw - 32px)); padding: 22px; }
+.short h2 { margin-bottom: 12px; font-size: 18px; }
+#slideshow-form { display: grid; gap: 10px; justify-items: start; }
+#slideshow-form .buttons { justify-self: stretch; }
+#slideshow-now { overflow-wrap: anywhere; }
+.error { color: var(--reject); }
+.error:empty { display: none; }
+#settings-form h3 { margin-top: 4px; }
+#settings-form .buttons { position: sticky; bottom: -22px; margin: 6px -22px -22px; padding: 12px 22px; border-top: 1px solid var(--line); background: var(--panel); }

@@ -14,7 +14,7 @@ from pathlib import Path
 
 import requests
 
-from . import window
+from . import backup, window
 from .alphacoders import AlphaCoders
 from .model import Model
 from .picker import Picker
@@ -120,9 +120,11 @@ def run(port: int, data: Path, own_window: bool, open_browser: bool) -> None:
     server = _server(port, own_window, open_browser)
     if not server:
         return
+    backup.put_in_place(data)
     server.picker = Picker(data, [WSupercars(), Wallhaven(), AlphaCoders(), SupercarsNet()], Model(HOME / "model", data / "model.log"),
                            default_folder=_pictures() / "Car Wallpapers", home=HOME if PORTABLE else None,
-                           runtime=Path(sys._MEIPASS) / "runtime" if PACKAGED else None, screens=window.screens)
+                           runtime=Path(sys._MEIPASS) / "runtime" if PACKAGED else None, screens=window.screens,
+                           github=requests.Session())
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         server.picker.start()

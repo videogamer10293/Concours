@@ -38,13 +38,18 @@ def show(server, storage: Path) -> None:
             return False
 
     window.events.initialized += check
-    server.full_screen = _full_screen(window)
+
+    def save_as(name):  # downloads stop working in this window after the user cancels one, so the app asks by itself
+        chosen = window.create_file_dialog(webview.FileDialog.SAVE, save_filename=name, file_types=("Backup (*.zip)",))
+        return Path(chosen if isinstance(chosen, str) else chosen[0]) if chosen else None
+
+    server.full_screen, server.close_window, server.save_as = _full_screen(window), window.destroy, save_as
     try:
         webview.start(icon=str(ICON), private_mode=False, storage_path=str(storage))  # private mode leaves folders behind
     except WebViewException as error:
         raise NoWindow(str(error)) from error
     finally:
-        server.full_screen = None
+        server.full_screen = server.close_window = server.save_as = None
     if too_old:
         raise NoWindow(f"The window needs Microsoft Edge WebView2, which is free: {WEBVIEW2}")
 

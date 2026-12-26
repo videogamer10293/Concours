@@ -5,17 +5,22 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+from datetime import date
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from .backup import CHOSEN, BackupError
 from .picker import DECISIONS, VIEWS, Picker
 from .site import SiteError
+from .slideshow import SlideshowError
 
 NAME = "concours"
 EARLIER_NAME = "wallpaper-picker"  # until version 0.11
+LARGEST_BACKUP = 8_000_000_000  # bytes
 PAGE = Path(__file__).parent / "page"
 FILES = {  # read once at the start, so that the page always belongs to the version that is running
     "/": ((PAGE / "index.html").read_bytes(), "text/html; charset=utf-8"),
@@ -37,7 +42,10 @@ class Server(ThreadingHTTPServer):
     # On Windows this option would let a second copy of the app share the port unnoticed
     allow_reuse_address = os.name != "nt"
     picker: Picker | None = None  # set before the page is opened
-    full_screen = None  # switches the app's own window to the full screen and back, if there is one
+    # What the app's own window can do, if there is one:
+    full_screen = None  # switch to the full screen and back
+    close_window = None
+    save_as = None  # ask the user where to save a file with this name. Returns the path, or None
 
     def __init__(self, port: int):
         super().__init__(("127.0.0.1", port), Handler)
@@ -78,6 +86,13 @@ class Handler(BaseHTTPRequestHandler):
             self._json(self._state())
         elif url.path == "/api/statistics":
             self._json(picker.statistics())
+        elif url.path == "/api/slideshow":
+            try:
+                self._json(picker.slideshow())
+            except SlideshowError as error:
+                raise BadRequest(str(error)) from error
+        elif url.path == "/api/backup":
+            self._send_backup(picker.make_backup())
         elif url.path == "/api/cards":
             query = parse_qs(url.query)
             view, limit = query.get("view", [""])[0], query.get("limit", [""])[0]
@@ -88,8 +103,10 @@ class Handler(BaseHTTPRequestHandler):
             raise FileNotFoundError
 
     def _post(self):
-        body = self._body()
         picker = self.server.picker
+        if self.path == "/api/restore":
+            return self._json(self._take_backup())
+        body = self._body()
         if self.path == "/api/decide":
             decisions = body.get("decisions")
             if not isinstance(decisions, dict) or not all(
@@ -114,6 +131,30 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as error:
                 raise BadRequest(str(error)) from error
             self._json(self._state())
+        elif self.path == "/api/cut":
+            try:
+                if type(body.get("id")) is not int:
+                    raise ValueError("Unknown wallpaper.")
+                picker.set_cut(body["id"], body.get("cut"))
+            except ValueError as error:
+                raise BadRequest(str(error)) from error
+            self._json({})
+        elif self.path == "/api/slideshow":
+            try:
+                picker.start_slideshow(body.get("minutes"))
+                self._json(picker.slideshow())
+            except (ValueError, SlideshowError) as error:
+                raise BadRequest(str(error)) from error
+        elif self.path == "/api/restore-now":
+            if not self._backup.exists():
+                raise BadRequest("Choose the backup again.")
+            picker.restore(self._backup)
+            self._json({})
+        elif self.path == "/api/save-backup" and self.server.save_as:  # a browser downloads it instead
+            self._json({"saved": self._save_backup()})
+        elif self.path == "/api/close" and self.server.close_window:
+            self._json({})
+            self.server.close_window()
         elif self.path == "/api/full":  # get it from the website, so that the page can show it at once or say what is wrong
             if type(body.get("id")) is not int:
                 raise BadRequest("Unknown wallpaper.")
@@ -133,6 +174,50 @@ class Handler(BaseHTTPRequestHandler):
             self._json({})
         else:
             raise FileNotFoundError
+
+    @property
+    def _backup(self) -> Path:
+        """Where a backup is kept until the user confirms that it should replace everything."""
+        return self.server.picker.data / CHOSEN
+
+    def _take_backup(self) -> dict:
+        length = self.headers.get("Content-Length", "")
+        if self.headers.get_content_type() != "application/zip" or not length.isdigit() or int(length) > LARGEST_BACKUP:
+            self.close_connection = True
+            raise BadRequest("Choose the zip file of a backup.")
+        left = int(length)
+        with open(self._backup, "wb") as file:
+            while left and (part := self.rfile.read(min(left, 1 << 20))):
+                file.write(part)
+                left -= len(part)
+        try:
+            return self.server.picker.check_backup(self._backup)
+        except BackupError as error:
+            self._backup.unlink(missing_ok=True)
+            raise BadRequest(str(error)) from error
+
+    def _save_backup(self) -> str | None:
+        """Ask the user for a place and write the backup there. Returns its file name, or None if the user cancelled."""
+        place = self.server.save_as(_backup_name())
+        if not place:
+            return None
+        backup = self.server.picker.make_backup()
+        try:
+            shutil.copyfile(backup, place)
+        except OSError as error:
+            raise BadRequest(f"The backup could not be saved there: {error.strerror or error}") from error
+        finally:
+            backup.unlink(missing_ok=True)
+        return place.name
+
+    def _send_backup(self, file: Path) -> None:
+        try:
+            with open(file, "rb") as source:
+                self._head(200, "application/zip", file.stat().st_size,
+                           {"Content-Disposition": f'attachment; filename="{_backup_name()}"'})
+                shutil.copyfileobj(source, self.wfile)
+        finally:
+            file.unlink(missing_ok=True)
 
     def _full(self, wallpaper: int) -> tuple[str, bytes]:
         try:
@@ -180,17 +265,26 @@ class Handler(BaseHTTPRequestHandler):
         self._send(status, json.dumps(value).encode(), "application/json")
 
     def _send(self, status: int, body: bytes, kind: str):
+        self._head(status, kind, len(body))
+        self.wfile.write(body)
+
+    def _head(self, status: int, kind: str, length: int, more: dict | None = None):
         self.send_response(status)
         self.send_header("Content-Type", kind)
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Length", str(length))
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Security-Policy", CONTENT_POLICY)
         self.send_header("X-Content-Type-Options", "nosniff")
+        for name, value in (more or {}).items():
+            self.send_header(name, value)
         self.end_headers()
-        self.wfile.write(body)
 
     def log_message(self, *args):
         pass
+
+
+def _backup_name() -> str:
+    return f"concours-backup-{date.today()}.zip"
 
 
 def open_folder(folder: Path) -> None:

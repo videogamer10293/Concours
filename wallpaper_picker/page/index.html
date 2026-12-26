@@ -19,6 +19,7 @@
       <button type="button" data-view="statistics">Statistics</button>
     </nav>
     <div class="corner">
+      <span id="update" hidden><a id="update-link" target="_blank" rel="noopener noreferrer"></a><button type="button" id="update-skip" aria-label="Do not show this again for this version" title="Do not show this again for this version">×</button></span>
       <button type="button" id="open-model" data-view="model">AI model <span class="count"></span></button>
       <button type="button" id="open-settings">Settings</button>
     </div>
@@ -31,6 +32,7 @@
     <label><input type="checkbox" id="hide-renders"> Hide obvious renders <span class="quiet">(optional, uses a model on this PC)</span></label>
     <label id="only-photos-choice"><input type="checkbox" id="only-photos"> Hide art and pictures without a car <span class="quiet" id="only-photos-help"></span></label>
     <button type="button" id="open-filters">Your filters</button>
+    <label title="Counts only your own decisions about brands and websites. Others still turn up in between."><input type="checkbox" id="likely-first"> Likeliest first <span class="quiet" id="likely-help"></span></label>
     <span id="model" class="quiet" role="status"></span>
   </section>
   <section class="tools for-review" id="filtering" aria-label="Progress of the filters">
@@ -41,6 +43,7 @@
   <section class="tools for-approved" aria-label="Approved wallpapers">
     <span>Saved in <span id="folder"></span><span id="for-screen"></span></span>
     <button type="button" id="open-folder">Open folder</button>
+    <button type="button" id="open-slideshow">Slideshow…</button>
     <button type="button" id="retry" hidden>Try failed downloads again</button>
   </section>
   <p id="trouble" role="status" hidden></p>
@@ -141,6 +144,7 @@
     <div id="roll" tabindex="-1"></div>
     <div id="full" hidden>
       <img id="full-picture" alt="" draggable="false">
+      <div id="shown" hidden></div>
       <p id="full-status" role="status"></p>
     </div>
     <div class="preview-bar">
@@ -198,12 +202,38 @@
     <div class="buttons"><button type="button" id="filters-close">Close</button></div>
   </dialog>
 
+  <dialog id="slideshow" class="short" aria-labelledby="slideshow-title">
+    <form id="slideshow-form">
+      <h2 id="slideshow-title">Slideshow</h2>
+      <p id="slideshow-now" role="status"></p>
+      <label for="slideshow-minutes">Change the picture every</label>
+      <select id="slideshow-minutes"></select>
+      <p class="quiet">Windows shuffles the wallpapers in your folder, also while Concours is closed. New ones join as you approve them.
+        This replaces your present background on every screen, and each picture fills the screen.</p>
+      <p id="slideshow-error" class="error" role="alert"></p>
+      <div class="buttons">
+        <button type="button" id="slideshow-close">Close</button>
+        <button type="submit" class="main" id="slideshow-start"></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="restore" class="short" aria-labelledby="restore-title">
+    <h2 id="restore-title">Restore a backup</h2>
+    <p id="restore-text" role="status"></p>
+    <div class="buttons">
+      <button type="button" id="restore-cancel">Cancel</button>
+      <button type="button" id="restore-now" class="main">Replace what is here</button>
+      <button type="button" id="restore-close" class="main">Close Concours</button>
+    </div>
+  </dialog>
+
   <dialog id="settings" aria-labelledby="settings-title">
     <form id="settings-form">
       <h2 id="settings-title">Settings</h2>
       <label for="folder-input">Folder for approved wallpapers</label>
       <input id="folder-input" type="text" required spellcheck="false" autocomplete="off">
-      <p class="quiet">Point your desktop slideshow at this folder. Wallpapers that are already saved stay where they are.</p>
+      <p class="quiet">To see them on your desktop, choose Slideshow under Approved. Wallpapers that are already saved stay where they are.</p>
       <p id="own-folder" class="quiet"><button type="button" id="use-own-folder">Use a folder inside the app’s folder</button>
         It moves along with the app, and is deleted with it.</p>
       <label for="existing-input">Another folder with wallpapers you already have <span class="quiet">(optional)</span></label>
@@ -239,6 +269,16 @@
       <p class="quiet">This website only answers apps that have a key. Get a free personal one with an account on
         <a href="https://api.alphacoders.com/api/instructions" target="_blank" rel="noopener noreferrer">alphacoders.com</a>.
         It is kept on this computer and sent to that website only.</p>
+      <label class="check"><input id="updates" type="checkbox"> Tell me when there is a new version</label>
+      <p class="quiet">The app then asks GitHub once a day for the number of the newest version. Nothing is installed by itself.</p>
+      <h3>Backup</h3>
+      <div class="screen">
+        <a id="backup" class="button" href="/api/backup" download>Save a backup…</a>
+        <button type="button" id="choose-backup">Restore a backup…</button>
+        <input type="file" id="backup-file" accept=".zip" hidden>
+      </div>
+      <p class="quiet">One file with your choices and settings, to keep or to take to another computer. The wallpapers themselves are
+        not in it, and neither is your key for Alpha Coders.</p>
       <p id="settings-error" role="alert"></p>
       <div class="buttons">
         <span id="version" class="quiet"></span>

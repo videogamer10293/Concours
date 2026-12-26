@@ -59,6 +59,14 @@ Check "its window shows the page, which is on a screen of $($state.screen.page -
 Check "keeps its data in its own folder" (Test-Path "$first\$name\data\library.db")
 Check "and nowhere else" ((Test-Path $apart) -eq $wasThere)
 Set-Folder $state.own_folder
+if ($env:CI) {  # it changes the desktop
+    New-Item -ItemType Directory -Force $state.own_folder | Out-Null
+    Add-Type -AssemblyName System.Drawing
+    $picture = New-Object Drawing.Bitmap 1920, 1080
+    $picture.Save("$($state.own_folder)\car.jpg", [Drawing.Imaging.ImageFormat]::Jpeg)
+    $now = Invoke-RestMethod "http://127.0.0.1:$Port/api/slideshow" -Method Post -ContentType "application/json" -Body '{"minutes": 30}'
+    Check "starts the slideshow of Windows" ($now.running -and $now.ours -and $now.shuffle -and $now.minutes -eq 30)
+}
 Check "closes" (Close-App)
 
 for ($i = 0; Test-Path "$first\$name"; $i++) {  # a virus scanner may still be reading the new files
