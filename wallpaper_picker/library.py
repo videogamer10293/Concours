@@ -41,7 +41,7 @@ ENOUGH_APPROVALS = 3
 DOUBT = 10             # a brand or website is judged as if it had this many more decisions like all others
 MOST_LIFT = {"brand": 4.0, "site": 2.0}  # the most that this can multiply or divide the chance to come early
 
-VERSION = 5  # of the tables below
+VERSION = 6  # of the tables below
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS settings(name TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS brands(id INTEGER PRIMARY KEY, name TEXT NOT NULL);
@@ -417,6 +417,10 @@ class Library:
             self.db.execute("""UPDATE wallpapers SET look = :look, have = :have, same_as = CASE WHEN decision = 'new' THEN
                                    (SELECT COALESCE(first.same_as, first.id) FROM wallpapers first WHERE first.id = :same_as)
                                END WHERE id = :wallpaper""", {"look": look, "same_as": same_as, "have": have, "wallpaper": wallpaper})
+            # its own copies, if it had any, are now copies of the one that came first
+            self.db.execute("""UPDATE wallpapers SET same_as = (SELECT same_as FROM wallpapers WHERE id = :wallpaper)
+                               WHERE same_as = :wallpaper AND (SELECT same_as FROM wallpapers WHERE id = :wallpaper) IS NOT NULL""",
+                            {"wallpaper": wallpaper})
 
     def no_thumbnail(self, wallpaper: int, for_now: bool = False) -> None:
         self._update(wallpaper, thumb=-2 if for_now else -1)
@@ -678,9 +682,12 @@ def _upgrade(db: sqlite3.Connection, path: Path) -> None:
             db.execute(NAMED_IN_TITLE)
         if version < 4:
             db.execute("ALTER TABLE wallpapers ADD COLUMN cut REAL")
-        db.execute("ALTER TABLE wallpapers ADD COLUMN middle TEXT")  # version 5
-        db.execute("ALTER TABLE wallpapers ADD COLUMN framed INTEGER NOT NULL DEFAULT 0")
-        db.execute("UPDATE wallpapers SET framed = 1 WHERE cut IS NOT NULL")
+        if version < 5:
+            db.execute("ALTER TABLE wallpapers ADD COLUMN middle TEXT")
+            db.execute("ALTER TABLE wallpapers ADD COLUMN framed INTEGER NOT NULL DEFAULT 0")
+            db.execute("UPDATE wallpapers SET framed = 1 WHERE cut IS NOT NULL")
+        # version 6 recognises more copies, so those that are still to be decided about are compared again
+        db.execute("UPDATE wallpapers SET look = NULL WHERE decision = 'new' AND same_as IS NULL AND have IS NULL")
         db.execute(f"PRAGMA user_version = {VERSION}")
 
 

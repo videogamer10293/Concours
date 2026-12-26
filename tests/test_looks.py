@@ -33,6 +33,22 @@ class RecognisingAPhoto(unittest.TestCase):
         self.assertTrue(same(one, ImageEnhance.Brightness(one).enhance(1.1)))
         self.assertFalse(same(one, image(photo(1, 1))))
 
+    def test_a_crop_that_is_not_around_the_middle_is_still_the_same_photo(self):
+        one = image(photo(1, 0))
+        width, height = one.size
+        for box in ((width // 10, 0, width, height), (0, 0, width * 9 // 10, height), (0, height // 16, width, height), (0, 0, width, height * 15 // 16)):
+            self.assertTrue(same(one, one.crop(box)), box)
+            self.assertTrue(same(one.crop(box), one), box)
+
+    def test_another_small_car_on_the_same_track_is_another_photo(self):
+        def track(x, color, shift=0):
+            picture = image(photo(1, 0))
+            ImageDraw.Draw(picture).rectangle([x, 150, x + 45, 165], fill=color)
+            return picture.crop((shift, 0, picture.width, picture.height))
+        self.assertTrue(same(track(100, "red"), track(100, "red", 15)))
+        self.assertFalse(same(track(100, "red"), track(250, "white")))
+        self.assertFalse(same(track(100, "red"), track(250, "white", 15)))
+
     def test_a_small_change_in_the_same_scene_is_another_photo(self):
         for light in (60, 25):  # also in the dark, where everything differs less
             closed = Image.new("RGB", (390, 244), (4, 4, 5))
@@ -84,6 +100,7 @@ class NeverTwice(PickerTest):
 
 
 # What a library was like in earlier versions, by its number
+VERSION_5 = "PRAGMA user_version = 5;"
 VERSION_4 = "DROP INDEX wallpapers_without_middle; ALTER TABLE wallpapers DROP COLUMN middle; ALTER TABLE wallpapers DROP COLUMN framed; PRAGMA user_version = 4;"
 VERSION_3 = VERSION_4 + "ALTER TABLE wallpapers DROP COLUMN cut; PRAGMA user_version = 3;"
 VERSION_2 = VERSION_3 + """
@@ -106,17 +123,24 @@ class AnEarlierLibrary(PickerTest):
         decided = self.review()[1]["id"]
         self.picker.decide({decided: "rejected"})
         self.work()
+        self.reopen(earlier)
+        return decided
+
+    def reopen(self, earlier):
+        """Go on with a library as this earlier version left it."""
         path = self.temp / "old.db"
         db = sqlite3.connect(path)
         self.picker.library.db.backup(db)
         db.executescript(earlier)
         db.close()
         self.picker.library.close()
-        self.picker.library, self.picker.looks = Library(path), looks.Album()
+        self.picker.library = Library(path)
+        self.picker.looks = looks.Album({number: looks.from_text(look) for number, look in self.picker.library.looks().items()})
         self.assertTrue((self.temp / "old-before-upgrade.db").exists())
-        return decided
 
     def check(self, decided):
+        self.assertEqual(self.review(), [], "those to decide about are compared again first")
+        self.work()
         self.assertEqual([card["id"] for card in self.picker.cards("rejected", 9)], [decided])
         self.assertEqual((len(self.review()), len(self.picker.cards("hidden", 9))), (2, 1))
         photos = [row["photo"] for row in self.picker.library._all("SELECT photo FROM wallpapers ORDER BY photo")]
@@ -124,11 +148,9 @@ class AnEarlierLibrary(PickerTest):
 
     def test_gets_ids_and_fingerprints_and_keeps_every_decision(self):
         decided = self.upgrade(VERSION_0)
-        self.assertEqual(self.review(), [], "nothing is shown before it was compared")
         asked = len(self.session.asked)
-        self.work()
-        self.assertEqual(len(self.session.asked), asked, "the upgrade needs nothing from the website")
         self.check(decided)
+        self.assertEqual(len(self.session.asked), asked, "the upgrade needs nothing from the website")
 
     def test_from_before_there_were_several_websites_goes_on_where_it_was(self):
         decided = self.upgrade(VERSION_1)
@@ -148,6 +170,28 @@ class AnEarlierLibrary(PickerTest):
 
     def test_from_before_the_car_was_centered(self):
         self.check(self.upgrade(VERSION_4))
+
+    def test_copies_that_an_earlier_version_did_not_recognise_are_found_after_the_update(self):
+        with patch("wallpaper_picker.looks.is_same", return_value=False):
+            self.make(car(2, "2026-01-02T00:00:00"), car(1, "2026-01-01T00:00:00", copies={0: (2, 0)}))
+            self.work()
+            self.assertEqual(len(self.picker.cards("hidden", 9)), 0)
+            first, copy = [row["id"] for row in self.picker.library._all(
+                "SELECT id FROM wallpapers WHERE photo IN ('wsupercars:Brand/1-0', 'wsupercars:Brand/2-0') ORDER BY id")]
+            self.picker.decide({copy: "rejected"})
+        self.reopen(VERSION_5)
+        self.work()
+        self.assertEqual([card["id"] for card in self.picker.cards("rejected", 9)], [copy])
+        hidden, = self.picker.cards("hidden", 9)
+        self.assertEqual((hidden["id"], hidden["reason"]), (first, "Same photo as one you rejected"))
+
+    def test_the_copies_of_a_copy_belong_to_the_first_one(self):
+        self.make(car(1, "2026-01-01T00:00:00", wallpapers=3))
+        self.work()
+        first, second, third = [row["id"] for row in self.picker.library._all("SELECT id FROM wallpapers ORDER BY id")]
+        self.picker.library.set_look(third, "1", second)
+        self.picker.library.set_look(second, "1", first)
+        self.assertEqual([row["same_as"] for row in self.picker.library._all("SELECT same_as FROM wallpapers ORDER BY id")], [None, first, first])
 
     def test_the_brand_that_was_chosen_stays_chosen(self):
         self.upgrade(VERSION_2 + "INSERT OR REPLACE INTO settings VALUES ('brand', '11');"
