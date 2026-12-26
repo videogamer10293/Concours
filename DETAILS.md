@@ -44,6 +44,18 @@ Each new preview is compared with all earlier ones and with the pictures in your
 
 In your own folders, pictures less than 800 pixels wide are left out, and so are files that are only in the cloud, such as in OneDrive.
 
+## Likeliest first
+
+This only counts your own decisions, and needs no AI. It starts after 30 decisions with at least 3 approvals, and is worked out again every 10 decisions.
+
+Each brand and each website is compared with how often you approve wallpapers in general. A brand with few decisions counts as close to average. A favourite brand gets up to 4 times the usual chance to come early, and a favourite website up to 2 times. The order is a draw with those chances, so you do not get one brand in a row, and the others still turn up.
+
+## The part that fits the screen
+
+When a picture has another shape than the screen, the **Fill** setting of Windows cuts off the sides equally. From a tall picture it cuts one third of the excess at the top and two thirds at the bottom. This was measured on Windows Server 2022 and 2025, which have the desktops of Windows 10 and 11, and it is what the app shows.
+
+If you leave the part as it is, the file is saved as the website has it. If you choose another part, the app saves a copy in the shape of your largest screen, with `-cut` in its name. JPEG pictures are saved again with a quality of 95 for that.
+
 ## The AI model
 
 | What | From | License |
@@ -64,17 +76,21 @@ The app downloads only the exact files it was tried with, and compares their SHA
 ## How it loads from the websites
 
 - It makes one request at a time to each website, with a pause after each, and stays below the limits that Wallhaven and Alpha Coders state.
-- It loads one preview of each car or gallery first, each only once, and the others only if you do not skip it.
+- It loads one preview of each car or gallery first, each only once, and the others only if you do not skip it. When you look at one photo at a time, it also loads the next two of the car in the middle, so that they are there when you need them.
 - It keeps 24 to 60 wallpapers ready, depending on how quickly you decide, and then waits.
 - It downloads a full picture only when you approve it or press `Space` to look at it, and only once if you do both.
 - It follows each website's `robots.txt`, takes a break when a website asks for one, and leaves it alone for an hour if it refuses a request.
 - A website that is not ticked in **Review** is not contacted, except to save a wallpaper that you approved.
+
+Once a day, the app also asks GitHub for the number of its newest version. It sends nothing about you or your choices. You can turn this off in **Settings**.
 
 Wallhaven and Alpha Coders are asked only for wallpapers at least as large as your screen. Supercars.net often has pictures 1920 or 2560 pixels wide and no larger ones. Those under 1400 are left out, and so are galleries for its paying members.
 
 ## Files in the data folder
 
 `library.db` holds your choices and settings, `thumbs` the previews, and `app.log` any errors. When a new version changes how the library is stored, it first keeps a copy named `library-before-upgrade.db`.
+
+A backup is a zip file with the library and the previews. When you restore one, the app keeps what was there as `library-before-restore.db` and `thumbs-before-restore`, until you restore another one. A backup that turns out to be damaged at that point is kept as `restore-failed.zip`, and your library stays as it was.
 
 ## Run it without the packages
 

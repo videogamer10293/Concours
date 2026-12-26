@@ -2,10 +2,11 @@
 
 At a concours, judges look at beautiful cars one by one and choose the best. With this app you do that with car wallpapers.
 
-Concours shows you car photos from several websites. You approve the ones you like, and it saves them in one folder, in the best size for your screen. Point your desktop's slideshow at that folder, and your background changes to cars you picked yourself.
+Concours shows you car photos from several websites. You approve the ones you like, and it saves them in one folder, in the best size for your screen. Press one button, and Windows shuffles them on your desktop.
 
 - **Quick to use:** one key to approve, one to reject, one to skip a car.
 - **Less to look through:** photos with a very white background are set aside for you, and you can hide brands or add filters of your own.
+- **Favourites first:** brands and websites you approve more often come up sooner.
 - **No repeats:** the app recognises photos you have already judged, and wallpapers you already have.
 - **Private:** your choices stay on your computer. There is no account and no advertising.
 
@@ -30,13 +31,21 @@ The app's window needs Microsoft Edge WebView2, which most computers already hav
 
 Approved wallpapers are saved in **Pictures > Car Wallpapers**. You can choose another folder in **Settings**.
 
-You first see one photo of each car. If you approve or reject it, the other photos of that car follow. If you skip the car, they do not.
+You first see one photo of each car. If you approve or reject it, the other photos of that car follow. When you look at one photo at a time, no new car comes up until you have decided about all of them. If you skip the car, you see no more of it.
 
 Changed your mind? Press `U` to undo, or open the **Approved** or **Rejected** tab and choose again.
 
 ## Make it your slideshow
 
-**Windows 11:** open Settings > Personalization > Background, choose **Slideshow**, browse to the folder and turn on **Shuffle the picture order**. **Windows 10** has the same page. New wallpapers join the slideshow as you approve them.
+Open the **Approved** tab, choose **Slideshow…**, pick how often the picture should change, and start it. This replaces your current background on every screen.
+
+Windows does the shuffling, so Concours does not have to stay open. New wallpapers join as you approve them. To stop, choose another background in Windows Settings > Personalization > Background.
+
+## Choose the part that shows
+
+Some photos are taller or wider than your screen, so Windows cuts off a part. Press `Space` on a photo to see the real picture, with the part that will not show darkened. If the wrong part is cut, drag the picture, or press `Shift` and an arrow key. Then approve it, and Concours saves the part you chose.
+
+Do this before you approve. For a wallpaper that is already approved, undo that first.
 
 ## See more of what you like
 
@@ -48,6 +57,8 @@ Changed your mind? Press `U` to undo, or open the **Approved** or **Rejected** t
 | [Supercars.net](https://www.supercars.net) | Photo galleries of new cars, cars for sale and motorsport |
 | [Wallhaven](https://wallhaven.cc) | Wallpapers added by its users: photos, but also art and game pictures |
 | [Alpha Coders](https://alphacoders.com) | A similar mix. It needs a free [personal key](https://api.alphacoders.com/), which you enter in **Settings** |
+
+**Likeliest first.** After about 30 decisions, cars of the brands and websites you approve more often start to come first. The others still turn up in between, and nothing is hidden. Untick **Likeliest first** at the top of the page to see the newest cars first instead.
 
 **Brands.** Choose **All brands** to show only the brands you want, or to hide some. You can choose as many as you like. Photos from Wallhaven do not say which brand they show, so a hidden brand can still turn up there.
 
@@ -80,6 +91,7 @@ You can do everything with the mouse too.
 | `→` | Skip this car |
 | `←` | Go back to the photo before. Your choice about it stays unless you make another one, and `→` goes forward again |
 | `Space` | See the real picture as large as your screen allows, until you decide about it |
+| `Shift` + arrow | While you see the real picture: choose the part that fits your screen |
 | `U` | Undo |
 | `Esc` | Close |
 
@@ -102,16 +114,23 @@ The size in the corner of a photo is that of the picture you would get. Yellow m
 
 ## Update, move or remove it
 
-Close the app first.
+When a new version is out, a short line at the top of the app says so, with a link. Nothing is installed by itself. You can turn this off in **Settings**.
+
+Close the app before you do any of this.
 
 | | Zip file | Installer |
 | --- | --- | --- |
 | **Update** | Drag the `Concours` folder from the new zip file over yours and replace the files. Do not delete your old folder first, because your choices are in it. | Open the new setup file. |
-| **Update from "Car wallpaper picker"**, the app's name until version 0.11 | Unpack the new zip file so that `Concours` is beside your old folder, and open it. It takes over your choices. Then you can delete the old folder. | Open the new setup file. |
 | **Move** | Move the whole folder, also to another computer. | |
 | **Remove** | Delete the folder. | Use Settings > Apps in Windows. |
 
-Your approved wallpapers stay when you remove the app, unless you chose to keep them inside its folder.
+Your approved wallpapers stay when you remove the app, unless you chose to keep them inside its folder. In that case, Windows does not let you move or delete the folder while the slideshow shows it. Choose another background first, and start the slideshow again after moving.
+
+## Back up your choices
+
+In **Settings**, choose **Save a backup…** to put your choices, settings and previews in one file. **Restore a backup…** brings them back, also on another computer. It replaces the choices that are there, and takes effect when you close Concours and open it again.
+
+The wallpapers themselves are not in the backup. Concours downloads any that are missing again. Your key for Alpha Coders is not in it either, so enter that again on a new computer.
 
 ## Questions
 
