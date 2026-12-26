@@ -74,7 +74,9 @@ Wallpapers you approved with an earlier version are there too, if they do not fi
 
 **Filters.** Very white backgrounds are hidden from the start. Turn on **Only 16:9** if you want only photos in the shape of most screens. Under **Your filters** you can also hide titles with certain words, such as `SUV, concept`, or show only those. What a filter hides is under **Probably not**, so you can check that nothing good is lost. Only photos that were never loaded, because their title or shape already ruled them out, are not there.
 
-**Wallpapers you already have.** Concours knows the pictures in your folder for approved wallpapers. If you have more in another folder, enter it in **Settings**, and you are not asked about those photos either. The app never changes those files.
+**Duplicates.** The same photo often turns up on several websites. Concours recognises it, even in another size or crop, and rejects the copy for you. You find it under **Rejected** with the reason, and can still approve it there. If the app is not quite sure, the copy goes to **Probably not** instead. Copies do not count in your statistics.
+
+**Wallpapers you already have.** Concours knows the pictures in your folder for approved wallpapers, and rejects those photos in the same way. If you have more in another folder, enter it in **Settings**. The app never changes those files.
 
 **Statistics.** This tab shows how many of the wallpapers you approve, for each website and each brand. A brand appears once you have decided about 10 of its photos.
 

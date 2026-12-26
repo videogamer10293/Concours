@@ -11,6 +11,7 @@ from tests.fake_site import car, photo
 from tests.test_picker import PickerTest
 from wallpaper_picker import looks
 from wallpaper_picker.library import ALL_BRANDS, Library
+from wallpaper_picker.picker import Picker
 
 
 def image(data):
@@ -71,26 +72,62 @@ class RecognisingAPhoto(unittest.TestCase):
 
 
 class NeverTwice(PickerTest):
-    def test_a_copy_is_not_shown_for_review(self):
+    def make_copy(self):
         self.make(car(2, "2026-01-02T00:00:00"), car(1, "2026-01-01T00:00:00", copies={0: (2, 0)}))
         self.work()
-        self.assertEqual(len(self.review()), 2)
-        hidden, = self.picker.cards("hidden", 9)
-        self.assertEqual(hidden["reason"], "Same photo as another one")
-        counts = self.picker.state()["counts"]
-        self.assertEqual((counts["copies"], counts["renders"], counts["white"]), (1, 0, 0))
-        self.picker.decide({self.review()[0]["id"]: "rejected"})
-        self.assertEqual(self.picker.cards("hidden", 9)[0]["reason"], "Same photo as one you rejected")
 
-    def test_deciding_about_the_copy_settles_the_first_one(self):
-        self.make(car(2, "2026-01-02T00:00:00"), car(1, "2026-01-01T00:00:00", copies={0: (2, 0)}))
-        self.work()
-        first, copy = self.review()[0]["id"], self.picker.cards("hidden", 9)[0]["id"]
+    def rejected(self):
+        return self.picker.cards("rejected", 9)
+
+    def test_a_clear_copy_is_rejected_and_not_shown_for_review(self):
+        self.make_copy()
+        self.assertEqual((len(self.review()), self.picker.cards("hidden", 9)), (2, []))
+        copy, = self.rejected()
+        self.assertEqual((copy["decision"], copy["automatic"], copy["reason"]), ("rejected", True, "Same photo as another one"))
+        counts = self.picker.state()["counts"]
+        self.assertEqual([counts[name] for name in ("duplicates", "copies", "hidden", "rejected", "renders", "white")], [1, 0, 0, 1, 0, 0])
+        self.picker.decide({self.review()[0]["id"]: "rejected"})
+        self.assertEqual({card["reason"] for card in self.rejected() if card["automatic"]}, {"Same photo as one you rejected"})
+        self.assertEqual(self.picker.state()["counts"]["rejected"], 2)
+
+    def test_what_the_app_rejected_is_not_a_decision_of_the_user(self):
+        self.make_copy()
+        self.assertEqual(self.picker.library.statistics(1), {"websites": [], "brands": [], "too_few": 0})
+        self.assertFalse(any(card["opened"] for card in self.review()), "only the user's own decision brings the other photos of a car")
+
+    def test_a_copy_that_is_not_beyond_doubt_is_only_set_aside(self):
+        with patch("wallpaper_picker.looks.CLEAR", -1):
+            self.make_copy()
+        self.assertEqual((len(self.review()), self.rejected()), (2, []))
+        hidden, = self.picker.cards("hidden", 9)
+        self.assertEqual((hidden["reason"], hidden["automatic"]), ("Same photo as another one", False))
+        counts = self.picker.state()["counts"]
+        self.assertEqual([counts[name] for name in ("duplicates", "copies", "hidden", "rejected")], [0, 1, 1, 0])
+
+    def test_the_clearest_match_counts(self):
+        album = looks.Album({1: [0], 2: [0], 3: [0]})
+        for found, answer in (((0.9, 0.7, 2), (2, False)), ((0.9, 0.1, 0), (2, True)), ((3, 2, 1.1), (None, False))):
+            with patch("wallpaper_picker.looks.difference", side_effect=found):
+                self.assertEqual(Picker._most_alike("one", [0], album, lambda number: "other"), answer)
+
+    def test_approving_the_copy_settles_the_first_one(self):
+        self.make_copy()
+        first, copy = self.review()[0]["id"], self.rejected()[0]["id"]
         self.picker.decide({copy: "approved"})
         self.assertNotIn(first, [card["id"] for card in self.review()])
-        self.assertEqual(self.picker.cards("hidden", 9)[0]["reason"], "Same photo as one you approved")
+        self.assertEqual([(card["id"], card["reason"]) for card in self.rejected()], [(first, "Same photo as one you approved")])
         self.picker.decide({copy: "new"})  # undone: one of the two is there to decide about again
         self.assertEqual({first, copy} & {card["id"] for card in self.review()}, {copy})
+        self.assertEqual([card["id"] for card in self.rejected()], [first])
+
+    def test_undoing_the_approval_of_a_copy_of_a_rejected_one_rejects_it_again(self):
+        self.make_copy()
+        first, copy = self.review()[0]["id"], self.rejected()[0]["id"]
+        self.picker.decide({first: "rejected"})
+        self.picker.decide({copy: "approved"})
+        self.assertEqual([card["id"] for card in self.rejected()], [first])
+        self.picker.decide({copy: "new"})
+        self.assertEqual({card["id"]: card["automatic"] for card in self.rejected()}, {first: False, copy: True})
 
     def test_remembers_after_a_restart(self):
         self.make(car(1, "2026-01-01T00:00:00"))
@@ -100,8 +137,8 @@ class NeverTwice(PickerTest):
 
 
 # What a library was like in earlier versions, by its number
-VERSION_5 = "PRAGMA user_version = 5;"
-VERSION_4 = "DROP INDEX wallpapers_without_middle; ALTER TABLE wallpapers DROP COLUMN middle; ALTER TABLE wallpapers DROP COLUMN framed; PRAGMA user_version = 4;"
+VERSION_5 = "DROP INDEX wallpapers_duplicate; ALTER TABLE wallpapers DROP COLUMN duplicate; PRAGMA user_version = 5;"
+VERSION_4 = VERSION_5 + "DROP INDEX wallpapers_without_middle; ALTER TABLE wallpapers DROP COLUMN middle; ALTER TABLE wallpapers DROP COLUMN framed; PRAGMA user_version = 4;"
 VERSION_3 = VERSION_4 + "ALTER TABLE wallpapers DROP COLUMN cut; PRAGMA user_version = 3;"
 VERSION_2 = VERSION_3 + """
     ALTER TABLE wallpapers DROP COLUMN have; DROP TABLE existing; DROP TABLE robots; DROP INDEX wallpapers_without_look; PRAGMA user_version = 2;"""
@@ -141,8 +178,8 @@ class AnEarlierLibrary(PickerTest):
     def check(self, decided):
         self.assertEqual(self.review(), [], "those to decide about are compared again first")
         self.work()
-        self.assertEqual([card["id"] for card in self.picker.cards("rejected", 9)], [decided])
-        self.assertEqual((len(self.review()), len(self.picker.cards("hidden", 9))), (2, 1))
+        self.assertEqual(sorted(card["automatic"] or card["id"] for card in self.picker.cards("rejected", 9)), [True, decided])
+        self.assertEqual((len(self.review()), len(self.picker.cards("hidden", 9))), (2, 0))
         photos = [row["photo"] for row in self.picker.library._all("SELECT photo FROM wallpapers ORDER BY photo")]
         self.assertEqual(photos[:2], ["wsupercars:Brand/1-0", "wsupercars:Brand/1-1"])
 
@@ -172,7 +209,7 @@ class AnEarlierLibrary(PickerTest):
         self.check(self.upgrade(VERSION_4))
 
     def test_copies_that_an_earlier_version_did_not_recognise_are_found_after_the_update(self):
-        with patch("wallpaper_picker.looks.is_same", return_value=False):
+        with patch("wallpaper_picker.looks.difference", return_value=2):
             self.make(car(2, "2026-01-02T00:00:00"), car(1, "2026-01-01T00:00:00", copies={0: (2, 0)}))
             self.work()
             self.assertEqual(len(self.picker.cards("hidden", 9)), 0)
@@ -181,9 +218,8 @@ class AnEarlierLibrary(PickerTest):
             self.picker.decide({copy: "rejected"})
         self.reopen(VERSION_5)
         self.work()
-        self.assertEqual([card["id"] for card in self.picker.cards("rejected", 9)], [copy])
-        hidden, = self.picker.cards("hidden", 9)
-        self.assertEqual((hidden["id"], hidden["reason"]), (first, "Same photo as one you rejected"))
+        self.assertEqual({card["id"]: card["automatic"] and card["reason"] for card in self.picker.cards("rejected", 9)},
+                         {copy: False, first: "Same photo as one you rejected"})
 
     def test_the_copies_of_a_copy_belong_to_the_first_one(self):
         self.make(car(1, "2026-01-01T00:00:00", wallpapers=3))
@@ -222,10 +258,10 @@ class PicturesTheUserAlreadyHas(PickerTest):
         self.put(self.mine / "2025", 2)        # and somewhere else, in a folder inside it
         self.picker.change_settings({"existing": str(self.mine)})
         self.work()
-        self.assertEqual((self.titles(), self.titles("hidden")), (["Car 3"], ["Car 1", "Car 2"]))
-        self.assertEqual({card["reason"] for card in self.picker.cards("hidden", 9)}, {"You already have this one"})
+        self.assertEqual((self.titles(), self.titles("rejected")), (["Car 3"], ["Car 1", "Car 2"]))
+        self.assertEqual({card["reason"] for card in self.picker.cards("rejected", 9)}, {"You already have this one"})
         state = self.picker.state()
-        self.assertEqual((state["existing"], state["counts"]["have"], state["settings"]["existing"]), ({"known": 2, "left": 0}, 2, str(self.mine)))
+        self.assertEqual((state["existing"], state["counts"]["duplicates"], state["settings"]["existing"]), ({"known": 2, "left": 0}, 2, str(self.mine)))
 
     def test_are_also_found_among_what_was_loaded_before_and_come_back_with_the_setting_off(self):
         self.make()
@@ -233,10 +269,10 @@ class PicturesTheUserAlreadyHas(PickerTest):
         self.put(self.mine, 2)
         self.picker.change_settings({"existing": str(self.mine)})
         self.work()
-        self.assertEqual(self.titles(), ["Car 1", "Car 3"])
+        self.assertEqual((self.titles(), self.titles("rejected")), (["Car 1", "Car 3"], ["Car 2"]))
         self.picker.change_settings({"existing": None})
         self.work()
-        self.assertEqual((len(self.titles()), self.picker.state()["existing"]["known"]), (3, 0))
+        self.assertEqual((len(self.titles()), len(self.titles("rejected")), self.picker.state()["existing"]["known"]), (3, 0, 0))
 
     def test_only_new_and_changed_files_are_looked_at_again(self):
         self.make()
@@ -252,7 +288,7 @@ class PicturesTheUserAlreadyHas(PickerTest):
         self.picker._search_folders()
         self.assertEqual([file.name for file in self.picker.to_look_at], ["2-0.jpg"])
         self.work()
-        self.assertEqual(self.titles("hidden"), ["Car 1"])
+        self.assertEqual(self.titles("rejected"), ["Car 1"])
 
     @unittest.skipUnless(sys.platform == "win32", "only Windows marks files this way")
     def test_files_that_are_only_in_the_cloud_are_not_downloaded(self):

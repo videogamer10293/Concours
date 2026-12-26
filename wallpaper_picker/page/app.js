@@ -244,7 +244,8 @@ async function changeSettings(changes) {
 async function decide(targets, decision) {
   const changed = targets.filter(({ data }) => data.decision !== decision);
   if (!changed.length) return;
-  const before = Object.fromEntries(changed.map(({ data }) => [data.id, data.decision]));
+  // What the app rejected as a duplicate was not decided by the user, so undoing goes back to that
+  const before = Object.fromEntries(changed.map(({ data }) => [data.id, data.automatic && data.decision === "rejected" ? "new" : data.decision]));
   undoable.push(before);
   try {
     await send(Object.fromEntries(changed.map(({ data }) => [data.id, decision])));
@@ -258,7 +259,8 @@ async function decide(targets, decision) {
 async function send(decisions) {
   const affected = cards.filter(({ data }) => data.id in decisions).map((card) => [card, { ...card.data }]);
   for (const [card] of affected) {
-    Object.assign(card.data, { decision: decisions[card.data.id], saved: false, problem: null });
+    const decision = decisions[card.data.id];
+    Object.assign(card.data, { decision: card.data.automatic && decision === "new" ? "rejected" : decision, saved: false, problem: null });
     paintCard(card);
   }
   changes += 1;
@@ -497,7 +499,7 @@ const isSaving = ({ data }) => data.decision === "approved" && !data.saved && !d
 const capital = (text) => text[0].toUpperCase() + text.slice(1);
 
 function outcome({ data }) {
-  if (data.decision === "rejected") return "Rejected";
+  if (data.decision === "rejected") return data.automatic ? data.reason : "Rejected";
   if (data.decision === "skipped") return data.group === "photo" ? "Skipped" : `${capital(data.group)} skipped`;
   if (inFraming()) return data.framed ? "Checked" : data.centered === null && app.settings.center ? "No car found" : "";
   if (data.decision === "approved") return data.problem ? "Not saved" : data.saved ? "Saved" : "Saving…";
@@ -658,7 +660,7 @@ function paintViews() {
 function paintFiltering() {
   const { counts, filtering, ahead, settings } = app;
   const { review } = counts;
-  const { checked, white, renders, copies, have, art, own, shape, no_car: noCar } = app.found[view] || app.found.review;
+  const { checked, white, renders, duplicates, copies, have, art, own, shape, no_car: noCar } = app.found[view] || app.found.review;
   $("filtering").classList.toggle("working", filtering === "working");
   $("ready").max = ahead;
   $("ready").value = filtering === "finished" ? ahead : Math.min(review, ahead);
@@ -677,8 +679,10 @@ function paintFiltering() {
   if (art) found.push(`${art} that ${art === 1 ? "looks" : "look"} like art`);
   if (own) found.push(`${own} by your own filters`);
   if (have) found.push(`${have} that you already have`);
-  if (copies) found.push(`${copies} ${copies === 1 ? "duplicate" : "duplicates"}`);
-  $("filter-found").textContent = found.length ? `${checked} checked so far. Set aside: ${found.join(", ")}.` : `${checked} loaded so far.`;
+  if (copies) found.push(`${copies} that may be ${copies === 1 ? "a duplicate" : "duplicates"}`);
+  $("filter-found").textContent = [found.length || duplicates ? `${checked} checked so far.` : `${checked} loaded so far.`,
+    found.length ? `Set aside: ${found.join(", ")}.` : "",
+    duplicates ? `Rejected: ${duplicates} ${duplicates === 1 ? "duplicate" : "duplicates"}.` : ""].filter(Boolean).join(" ");
 }
 
 /** The line under the wallpapers: why there are not more of them, and what to do about it. */

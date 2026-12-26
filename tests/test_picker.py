@@ -697,7 +697,7 @@ class FilterProgress(PickerTest):
         state = self.picker.state()
         counts = state["counts"]
         self.assertEqual((state["filtering"], counts["review"], counts["renders"]), ("resting", BATCH, 2))
-        self.assertEqual(counts["checked"], counts["review"] + counts["white"] + counts["renders"] + counts["copies"])
+        self.assertEqual(counts["checked"], counts["review"] + counts["white"] + counts["renders"] + counts["copies"] + counts["duplicates"])
         self.picker.decide({self.review(1)[0]["id"]: "rejected"})
         self.assertEqual(self.picker.state()["filtering"], "working", "a decision makes room for the next one")
         self.assertEqual(self.picker.state()["counts"]["checked"], counts["checked"], "decided ones still count as checked")

@@ -43,7 +43,9 @@ Each new preview is compared with all earlier ones and with the pictures in your
 - Of 300 previews that were made smaller, zoomed by 10%, brightened by 20%, or cropped around the middle to 16:9 or 21:9, 98 to 100% were recognised. With a tenth cut off one side it was 98%.
 - When 16:9 was cut from the very top or bottom, about half were recognised, and with a tenth cut off two sides 39%. Copies with a solid mark pasted into a corner are almost never recognised. Those are shown again, because hiding a photo you have never seen would be worse.
 
-After an update from version 0.15.0 or earlier, the photos you have not decided about are compared again. That needs nothing from the websites, and takes about half a minute for 500 photos.
+Clear copies are rejected by the app. That is when the part that differs most stays below 60% of the limit, which was so for 103 of the 106 pairs. The most alike different photos were at 134%. The others go to **Probably not**. What the app rejects does not count as your decision: not in the statistics, not for **Likeliest first**, and it does not bring up the other photos of that car.
+
+After an update from version 0.15.0 or earlier, the photos you have not decided about are compared again. That needs nothing from the websites, and takes a minute or two for 500 photos.
 
 In your own folders, pictures less than 800 pixels wide are left out, and so are files that are only in the cloud, such as in OneDrive.
 

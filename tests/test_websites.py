@@ -241,7 +241,7 @@ class SeveralWebsites(PickerTest):
             return reply
         self.wallhaven.get = same
         self.work()
-        self.assertEqual((self.sites(), self.sites("hidden")), (["wsupercars"], ["Wallhaven"]))
+        self.assertEqual((self.sites(), self.sites("rejected")), (["wsupercars"], ["Wallhaven"]))
 
     def test_new_photos_turn_up_without_a_gap(self):
         self.make(cars=0, photos=5)

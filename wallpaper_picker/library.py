@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS wallpapers(
     look TEXT,                              -- the fingerprint, see looks.py; empty until the thumbnail is there
     same_as INTEGER,                        -- the wallpaper that shows the same photo and came first
     have INTEGER,                           -- the picture in the user's own folders that shows the same photo
+    duplicate REAL,                         -- when the app found that, if there is no doubt. It then counts as rejected, but not by the user
     white INTEGER NOT NULL DEFAULT 0,
     render REAL,                            -- the optional model's answers, empty until it has looked: is it a render,
     is_car REAL,                            -- is it a real car,
@@ -89,6 +90,7 @@ CREATE TABLE IF NOT EXISTS wallpapers(
 CREATE UNIQUE INDEX IF NOT EXISTS wallpapers_by_photo ON wallpapers(photo);
 CREATE INDEX IF NOT EXISTS wallpapers_by_car ON wallpapers(car);
 CREATE INDEX IF NOT EXISTS wallpapers_by_decision ON wallpapers(decision, decided);
+CREATE INDEX IF NOT EXISTS wallpapers_duplicate ON wallpapers(duplicate) WHERE duplicate IS NOT NULL;
 CREATE INDEX IF NOT EXISTS wallpapers_without_look ON wallpapers(id) WHERE thumb = 1 AND look IS NULL;
 CREATE INDEX IF NOT EXISTS wallpapers_without_middle ON wallpapers(id) WHERE thumb = 1 AND middle IS NULL;
 -- Pictures that the user already has, to recognise them on the websites. What was recognised stays set aside if the file is deleted.
@@ -122,11 +124,13 @@ LISTED = """EXISTS (  -- as far as the list of the brand has been read
         WHERE b.car = c.id AND b.brand IN ({brands}))
     AND NOT EXISTS (SELECT 1 FROM car_brands b WHERE b.car = c.id AND b.brand IN ({hidden}))"""
 OPEN = """(SELECT car FROM wallpapers WHERE decision = 'new' EXCEPT SELECT car FROM wallpapers WHERE decision = 'skipped')"""
+# Rejected by the app. The decision stays `new`, so that the statistics and the order only go by what the user decided
+DUPLICATE = "(w.duplicate IS NOT NULL AND w.decision = 'new')"
 NOT_WIDE = ":only_wide AND w.decision = 'new' AND NOT has_wide(w.sizes)"
 TURNS = f"""
     WITH filtered AS (
         SELECT w.id, w.car, w.position, w.decision, w.decided, w.thumb, w.look, c.date, c.site,
-               w.decision = 'new' AND w.thumb = 1 AND w.look IS NOT NULL AS undecided,
+               w.decision = 'new' AND w.thumb = 1 AND w.look IS NOT NULL AS undecided, {DUPLICATE} AS duplicate,
                CASE WHEN w.same_as IS NOT NULL THEN 'copy'
                     WHEN w.have IS NOT NULL THEN 'have'
                     WHEN {NOT_WIDE} THEN 'shape'
@@ -174,7 +178,7 @@ IN_ORDER = " ORDER BY t.decided IS NOT NULL DESC, t.opened DESC, t.opened_at, t.
 TURN = (f"ROW_NUMBER() OVER (PARTITION BY t.site, t.decided IS NOT NULL {IN_ORDER}) "
         "/ COALESCE((SELECT lift FROM site_lift s WHERE s.site = t.site), 1.0)")
 TAKING_TURNS = f" ORDER BY t.decided IS NOT NULL DESC, {TURN}, t.site"
-FOUND = ("copies", "have", "shape", "white", "no_car", "art", "renders", "own", "checked")
+FOUND = ("duplicates", "copies", "have", "shape", "white", "no_car", "art", "renders", "own", "checked")
 COUNTED = ("review", "following", "unlooked", "unscored", "unseen", "unseen_cars", "hidden", "approved", "rejected", *FOUND)
 
 
@@ -412,11 +416,14 @@ class Library:
         return {row["id"]: row["look"] for row in self._all(
             "SELECT id, look FROM wallpapers WHERE look IS NOT NULL AND same_as IS NULL")}
 
-    def set_look(self, wallpaper: int, look: str, same_as: int | None = None, have: int | None = None) -> None:
+    def set_look(self, wallpaper: int, look: str, same_as: int | None = None, have: int | None = None, clear: bool = False) -> None:
+        """`clear`: there is no doubt that it is the same photo as that one."""
         with self.lock, self.db:
-            self.db.execute("""UPDATE wallpapers SET look = :look, have = :have, same_as = CASE WHEN decision = 'new' THEN
-                                   (SELECT COALESCE(first.same_as, first.id) FROM wallpapers first WHERE first.id = :same_as)
-                               END WHERE id = :wallpaper""", {"look": look, "same_as": same_as, "have": have, "wallpaper": wallpaper})
+            self.db.execute("""UPDATE wallpapers SET look = :look, have = :have, duplicate = CASE WHEN decision = 'new' THEN :found END,
+                                   same_as = CASE WHEN decision = 'new' THEN
+                                       (SELECT COALESCE(first.same_as, first.id) FROM wallpapers first WHERE first.id = :same_as)
+                               END WHERE id = :wallpaper""",
+                            {"look": look, "same_as": same_as, "have": have, "wallpaper": wallpaper, "found": time.time() if clear else None})
             # its own copies, if it had any, are now copies of the one that came first
             self.db.execute("""UPDATE wallpapers SET same_as = (SELECT same_as FROM wallpapers WHERE id = :wallpaper)
                                WHERE same_as = :wallpaper AND (SELECT same_as FROM wallpapers WHERE id = :wallpaper) IS NOT NULL""",
@@ -472,11 +479,14 @@ class Library:
 
     def forget_existing(self, numbers: list[int]) -> None:
         with self.lock, self.db:
-            for sql in ("UPDATE wallpapers SET have = NULL WHERE have = ?", "DELETE FROM existing WHERE id = ?"):
+            for sql in ("UPDATE wallpapers SET have = NULL, duplicate = CASE WHEN same_as IS NOT NULL THEN duplicate END WHERE have = ?",
+                        "DELETE FROM existing WHERE id = ?"):
                 self.db.executemany(sql, [(number,) for number in numbers])
 
-    def set_have(self, wallpaper: int, existing: int) -> None:
-        self._update(wallpaper, have=existing)
+    def set_have(self, wallpaper: int, existing: int, clear: bool = False) -> None:
+        with self.lock, self.db:
+            self.db.execute("""UPDATE wallpapers SET have = ?, duplicate = COALESCE(duplicate, CASE WHEN decision = 'new' THEN ? END)
+                               WHERE id = ?""", (existing, time.time() if clear else None, wallpaper))
 
     def saved_files(self) -> set[str]:
         return {row["file"] for row in self._all("SELECT file FROM wallpapers WHERE file IS NOT NULL AND NOT was_there")}
@@ -501,7 +511,7 @@ class Library:
               only: list[int] = ()) -> list[dict]:
         """`car`: only its photos, also those that are not in turn. `only`: for the framing list, which these are."""
         if view in ("review", "hidden"):
-            condition = "t.undecided AND t.set_aside" if view == "hidden" else "t.in_turn AND t.scored"
+            condition = "t.undecided AND t.set_aside AND NOT t.duplicate" if view == "hidden" else "t.in_turn AND t.scored"
             if car:
                 condition = f"t.car = :car AND {condition if view == 'hidden' else 't.undecided AND NOT t.set_aside AND t.scored'}"
             chosen = f"""{self._of_brands(TURNS)}, chosen AS (
@@ -509,12 +519,14 @@ class Library:
                 FROM turns t JOIN cars c ON c.id = t.car WHERE {condition} AND {_one_of(sites)} {TAKING_TURNS} LIMIT :limit)"""
             order = "w.decided IS NOT NULL DESC, chosen.turn, c.site"
         else:
-            decisions = {"approved": "('approved')", "framing": f"('approved') AND w.id IN ({_numbers(only)})"}.get(view, "('rejected', 'skipped')")
+            condition = {"approved": "w.decision = 'approved'", "framing": f"w.decision = 'approved' AND w.id IN ({_numbers(only)})"}.get(
+                view, f"(w.decision IN ('rejected', 'skipped') OR {DUPLICATE})")
+            order = f"CASE WHEN {DUPLICATE} THEN w.duplicate ELSE w.decided END DESC, w.id"
             chosen = f"""WITH chosen AS (
-                SELECT w.id, 0 AS opened, NULL AS reason, NULL AS own
-                FROM wallpapers w JOIN cars c ON c.id = w.car WHERE w.decision IN {decisions} AND {_one_of(sites)}
-                ORDER BY w.decided DESC, w.id LIMIT :limit)"""
-            order = "w.decided DESC, w.id"
+                SELECT w.id, 0 AS opened, NULL AS own,
+                       CASE WHEN {DUPLICATE} THEN CASE WHEN w.same_as IS NOT NULL THEN 'copy' ELSE 'have' END END AS reason
+                FROM wallpapers w JOIN cars c ON c.id = w.car WHERE {condition} AND {_one_of(sites)}
+                ORDER BY {order} LIMIT :limit)"""
         rows = self._all(f"""{chosen} SELECT w.*, c.title, c.link, c.site, chosen.opened, chosen.reason, chosen.own,
                                  (SELECT decision FROM wallpapers first WHERE first.id = w.same_as) AS copy_of,
                                  (SELECT COUNT(*) FROM wallpapers other WHERE other.car = w.car AND other.id != w.id
@@ -546,6 +558,7 @@ class Library:
             COUNT(CASE WHEN to_fetch THEN 1 END) AS unseen,
             COUNT(DISTINCT CASE WHEN to_fetch THEN car END) AS unseen_cars,
             COUNT(CASE WHEN aside THEN 1 END) AS hidden,
+            COUNT(CASE WHEN undecided AND duplicate THEN 1 END) AS duplicates,
             COUNT(CASE WHEN aside AND reason = 'copy' THEN 1 END) AS copies,
             COUNT(CASE WHEN aside AND reason = 'have' THEN 1 END) AS have,
             COUNT(CASE WHEN aside AND reason = 'shape' THEN 1 END) AS shape,
@@ -555,11 +568,12 @@ class Library:
             COUNT(CASE WHEN aside AND reason = 'render' THEN 1 END) AS renders,
             COUNT(CASE WHEN aside AND reason = 'own' THEN 1 END) AS own,
             COUNT(CASE WHEN thumb = 1 AND (scored OR set_aside OR decision != 'new') THEN 1 END) AS checked
-            FROM (SELECT *, undecided AND set_aside AS aside FROM turns) GROUP BY site""", self._view(model_in_use))
+            FROM (SELECT *, undecided AND set_aside AND NOT duplicate AS aside FROM turns) GROUP BY site""", self._view(model_in_use))
         settings = self.settings()
         done = self._remember("done", (self.decisions, settings["brands"], settings["hidden_brands"]), self._count_done)
+        duplicates = self._all(f"SELECT c.site, COUNT(*) AS rejected FROM wallpapers w JOIN cars c ON c.id = w.car WHERE {DUPLICATE} GROUP BY c.site")
         counts: dict[str, dict] = {}
-        for row in map(dict, turns + done):
+        for row in map(dict, turns + done + duplicates):
             total = counts.setdefault(row.pop("site"), dict.fromkeys(COUNTED, 0))
             for name, number in row.items():
                 total[name] += number
@@ -640,8 +654,9 @@ class Library:
     def _comes_first(self, copy: int, first: int) -> None:
         """The user decided about a copy. If the first one is still undecided, it must not be asked about as well."""
         if self.wallpaper(first)["decision"] == "new":
-            self.db.execute("UPDATE wallpapers SET same_as = ? WHERE same_as = ? OR id = ?", (copy, first, first))
-            self.db.execute("UPDATE wallpapers SET same_as = NULL WHERE id = ?", (copy,))
+            self.db.execute("""UPDATE wallpapers SET same_as = ?1, duplicate = COALESCE(duplicate, (SELECT duplicate FROM wallpapers WHERE id = ?1))
+                               WHERE same_as = ?2 AND id != ?1 OR id = ?2""", (copy, first))
+            self.db.execute("UPDATE wallpapers SET same_as = NULL, duplicate = NULL WHERE id = ?", (copy,))
 
 
 def _upgrade(db: sqlite3.Connection, path: Path) -> None:
@@ -686,8 +701,9 @@ def _upgrade(db: sqlite3.Connection, path: Path) -> None:
             db.execute("ALTER TABLE wallpapers ADD COLUMN middle TEXT")
             db.execute("ALTER TABLE wallpapers ADD COLUMN framed INTEGER NOT NULL DEFAULT 0")
             db.execute("UPDATE wallpapers SET framed = 1 WHERE cut IS NOT NULL")
-        # version 6 recognises more copies, so those that are still to be decided about are compared again
-        db.execute("UPDATE wallpapers SET look = NULL WHERE decision = 'new' AND same_as IS NULL AND have IS NULL")
+        # version 6 recognises more copies and rejects the clear ones, so those that are still to be decided about are compared again
+        db.execute("ALTER TABLE wallpapers ADD COLUMN duplicate REAL")
+        db.execute("UPDATE wallpapers SET look = NULL, same_as = NULL WHERE decision = 'new' AND have IS NULL")
         db.execute(f"PRAGMA user_version = {VERSION}")
 
 

@@ -22,6 +22,7 @@ STEPS = (0.03, 0.015, 0.0075, 0.00375)  # how far to move or zoom while looking 
 HOPELESS = 40   # if the average difference (of 255) is still more than this after the first step, it is another photo
 DIFFERENT = 35  # how much (of 255) the most different part may differ in the second step...
 CONTRAST = 1.3  # ...and at most this many times the picture's own contrast, because dark pictures differ less
+CLEAR = 0.6     # with at most this share of what may differ, there is no doubt
 
 
 class Album:
@@ -84,14 +85,21 @@ def could_match(one: list[int], other: list[int]) -> bool:
 
 
 def is_same(one: Image.Image, look: list[int], other: Image.Image, look_other: list[int]) -> bool:
-    """Compare the pictures themselves, laid over each other. The crops that fit best according to the fingerprints are the start."""
+    return difference(one, look, other, look_other) <= 1
+
+
+def difference(one: Image.Image, look: list[int], other: Image.Image, look_other: list[int]) -> float:
+    """Compare the pictures themselves, laid over each other. Up to CLEAR it is clearly the same photo, and up to 1 most likely.
+
+    The crops that fit best according to the fingerprints are the start.
+    """
     one, other = _reduced(one), _reduced(other)
     limit = CONTRAST * min(ImageStat.Stat(_middle(picture, 1.0).convert("L")).stddev[0] for picture in (one, other))
     fits = [(_differ(look[0], bits), 1.0, crop) for bits, crop in zip(look_other, CROPS)]
     fits += [(_differ(bits, look_other[0]), crop, 1.0) for bits, crop in zip(look[1:], CROPS[1:])]
     starts = [(_wide(one) * crop / one.width) / (_wide(other) * crop_other / other.width) for _, crop, crop_other in sorted(fits)[:2]]
     place = _best_place(one, other, starts)
-    return place is not None and _worst_part(one, other, place) <= min(DIFFERENT, limit)
+    return _worst_part(one, other, place) / max(min(DIFFERENT, limit), 1) if place else float("inf")
 
 
 def _wide(picture: Image.Image) -> float:

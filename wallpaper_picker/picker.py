@@ -322,8 +322,10 @@ class Picker:
                 cut, centered = None, cut
             if cut is None and centered is None and w["middle"] and settings["center"] and (not w["file"] or view == "framing"):
                 centered = cut_around(tuple(map(float, w["middle"].split())), tuple(map(int, size.split("x"))), screen)
+            automatic = view == "rejected" and w["decision"] == "new"  # a clear duplicate
             cards.append({
-                "id": w["id"], "title": w["title"], "link": w["link"], "decision": w["decision"],
+                "id": w["id"], "title": w["title"], "link": w["link"],
+                "decision": "rejected" if automatic else w["decision"], "automatic": automatic,
                 "reason": (COPIES[w["copy_of"]] if w["reason"] == "copy" else own.get(w["own"]) if w["reason"] == "own"
                            else REASONS.get(w["reason"])),
                 "car": w["car"], "opened": bool(w["opened"]), "others": w["others"], "site": site.title, "group": site.group,
@@ -743,16 +745,14 @@ class Picker:
             number = wallpaper["id"]
             picture = self._thumbnail_picture(number)
             look = looks.fingerprint(picture) if picture else []
-            same = next((other for other in self.looks.like(look) if other != number and self._is_same(
-                picture, look, self._thumbnail_picture(other), self.looks.looks[other])), None)
+            same, clear = self._most_alike(picture, look, self.looks, self._thumbnail_picture, number)
             middle, have = self._middle(picture), None
             if same is None:
-                have = next((other for other in self.existing.like(look) if self._is_same(
-                    picture, look, _open_small(self._find(self.library.existing_path(other))), self.existing.looks[other])), None)
+                have, clear = self._most_alike(picture, look, self.existing, lambda other: _open_small(self._find(self.library.existing_path(other))))
                 self.looks.add(number, look)
             if middle is not None:
                 self.library.set_middles({number: middle})
-            self.library.set_look(number, looks.to_text(look), same, have)
+            self.library.set_look(number, looks.to_text(look), same, have, clear)
             return True
 
     def _find_some(self) -> bool:
@@ -790,8 +790,19 @@ class Picker:
             return None
         return cut_around(tuple(map(float, middle.split())), size, self.screen) if middle else None
 
-    def _is_same(self, one: Image.Image, look: list[int], other: Image.Image | None, look_other: list[int]) -> bool:
-        return other is not None and looks.is_same(one, look, other, look_other)
+    @staticmethod
+    def _most_alike(picture: Image.Image | None, look: list[int], album: looks.Album, open_: Callable[[int], Image.Image | None],
+                    itself: int | None = None) -> tuple[int | None, bool]:
+        """Which picture of the album shows the same photo, and whether that is beyond doubt."""
+        found, least = None, 1.0
+        for other in album.like(look):
+            other_picture = open_(other) if other != itself else None
+            difference = looks.difference(picture, look, other_picture, album.looks[other]) if other_picture else float("inf")
+            if difference <= looks.CLEAR:
+                return other, True
+            if difference <= least:
+                found, least = other, difference
+        return found, False
 
     def look_at_existing(self) -> bool:
         """Take the fingerprint of one picture in the user's own folders, so that they are not asked about it on a website."""
@@ -812,8 +823,10 @@ class Picker:
             number = self.library.add_existing(self._remember(file), about.st_size, int(about.st_mtime), looks.to_text(look))
             self.existing.add(number, look)
             for other in self.looks.like(look):
-                if self._is_same(picture, look, self._thumbnail_picture(other), self.looks.looks[other]):
-                    self.library.set_have(other, number)
+                thumbnail = self._thumbnail_picture(other)
+                difference = looks.difference(picture, look, thumbnail, self.looks.looks[other]) if thumbnail else float("inf")
+                if difference <= 1:
+                    self.library.set_have(other, number, difference <= looks.CLEAR)
         return True
 
     def _search_folders(self) -> None:
