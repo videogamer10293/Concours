@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes
 import sys
+import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
@@ -21,6 +22,8 @@ ISHELL_ITEM_ARRAY = "B63EA76D-1F85-456F-A19C-48159EFA858B"
 RELEASE, GET_DISPLAY_NAME, GET_COUNT, GET_ITEM_AT = 2, 5, 7, 8
 SET_POSITION, SET_SLIDESHOW, GET_SLIDESHOW, SET_OPTIONS, GET_OPTIONS, GET_STATUS = 10, 12, 13, 14, 15, 17
 FILE_PATH = 0x80058000
+
+BY_HAND = "You can also choose the folder yourself, in Windows Settings under Personalization, Background, Slideshow."
 
 
 class SlideshowError(Exception):
@@ -62,6 +65,16 @@ def start(folder: Path, minutes: int) -> None:
             _call(desktop, SET_POSITION, ctypes.c_int(FILL))
             _call(desktop, SET_SLIDESHOW, items)
             _call(desktop, SET_OPTIONS, ctypes.c_int(SHUFFLE), ctypes.c_uint(minutes * 60_000))
+    _wait_until_it_runs()
+
+
+def _wait_until_it_runs(patience: float = 10) -> None:
+    """Windows starts it a moment after it was asked to, about 0.3 seconds in a trial."""
+    until = time.monotonic() + patience
+    while not status()["running"]:
+        if time.monotonic() > until:
+            raise SlideshowError(f"Windows did not start the slideshow. {BY_HAND}")
+        time.sleep(0.05)
 
 
 @contextmanager
@@ -99,8 +112,7 @@ def _call(thing: ctypes.c_void_p, place: int, *arguments) -> None:
 
 def _check(result: int) -> None:
     if result < 0:
-        raise SlideshowError(f"Windows did not accept this (error {result & 0xFFFFFFFF:08X}). You can also choose the folder "
-                             "yourself, in Windows Settings under Personalization, Background, Slideshow.")
+        raise SlideshowError(f"Windows did not accept this (error {result & 0xFFFFFFFF:08X}). {BY_HAND}")
 
 
 def _guid(text: str):

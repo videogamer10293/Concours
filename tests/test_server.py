@@ -14,6 +14,7 @@ import requests
 from PIL import Image
 
 from tests.fake_site import DARK, FakeSession, car, photo
+from wallpaper_picker import slideshow
 from wallpaper_picker.model import RENDER, Model, ModelError
 from wallpaper_picker.picker import Picker
 from wallpaper_picker.server import Server
@@ -78,6 +79,14 @@ class TheLocalServer(unittest.TestCase):
         self.assertEqual(self.post("/api/restore-now", {}).status_code, 200)
         self.assertTrue(self.get("/api/state").json()["restoring"])
         self.assertEqual(len(self.get("/api/cards?view=rejected&limit=24").json()), 0, "not before the next start")
+
+    def test_waits_until_windows_has_started_the_slideshow(self):
+        with mock.patch("wallpaper_picker.slideshow.status", side_effect=[{"running": False}, {"running": True}]) as status:
+            slideshow._wait_until_it_runs()
+            self.assertEqual(status.call_count, 2)
+        with mock.patch("wallpaper_picker.slideshow.status", return_value={"running": False}), \
+                self.assertRaisesRegex(slideshow.SlideshowError, "did not start"):
+            slideshow._wait_until_it_runs(patience=0)
 
     def test_only_shows_what_the_slideshow_of_windows_does(self):
         with mock.patch("wallpaper_picker.slideshow.status", return_value={"running": True, "folder": "elsewhere", "minutes": 60, "shuffle": True}), \
