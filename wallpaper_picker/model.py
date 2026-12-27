@@ -22,6 +22,8 @@ from pathlib import Path
 import requests
 from PIL import Image
 
+from .pictures import open_picture
+
 PORT = 8089
 THRESHOLD = 0.5       # how sure the model must be of its answer before a wallpaper is set aside
 START_TIMEOUT = 900   # seconds. Without a strong graphics card it can take many minutes. If the program ends, that shows at once
@@ -112,7 +114,7 @@ class Model:
 
     def ask(self, question: str, picture: bytes) -> float:
         """How likely the answer is yes, from 0 to 1."""
-        image = Image.open(io.BytesIO(picture))
+        image = open_picture(picture)
         if image.format not in ("JPEG", "PNG") or max(image.size) > LARGEST:  # llama.cpp cannot read WebP
             image = image.convert("RGB")
             image.thumbnail((LARGEST, LARGEST))

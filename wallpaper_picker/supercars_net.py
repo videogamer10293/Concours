@@ -26,6 +26,7 @@ class SupercarsNet(Site):
     title = "Supercars.net"
     domain = "supercars.net"
     group = "gallery"
+    most_empty = 30       # in 230 posts there were 4 at most
 
     def __init__(self, *arguments, **options):
         super().__init__(*arguments, **options)
@@ -81,6 +82,7 @@ class SupercarsNet(Site):
         photos = _Photos(self._ours)
         if not FOR_MEMBERS.search(title):
             photos.feed(post["content"]["rendered"])
+            self._expect_pictures(photos.any)
         if len(photos.found) < GALLERY and not set(post["categories"]) & set(WITH_PHOTOS):
             photos.found.clear()
         return Car(number=str(post["id"]), date=post["date"], title=title, link=post["link"],
@@ -94,6 +96,7 @@ class _Photos(HTMLParser):
         super().__init__()
         self.ours = ours
         self.found: dict[str, tuple[str, dict[str, str]]] = {}  # name: (thumbnail, {size: address})
+        self.any = False  # also if they are too small for a wallpaper
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -109,6 +112,7 @@ class _Photos(HTMLParser):
                 versions[int(wide[:-1])] = address
         versions = {wide: address for wide, address in versions.items()
                     if self.ours(address) and re.search(r"/uploads/.+\.(jpe?g|png)$", address, re.I)}
+        self.any |= bool(versions)
         sizes = {f"{wide}x{round(wide * height / width)}": address for wide, address in versions.items() if wide >= NARROWEST}
         if sizes:
             thumb = versions[min(wide for wide in versions if wide >= THUMBNAIL)]

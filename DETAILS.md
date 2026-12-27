@@ -101,15 +101,26 @@ The app downloads only the exact files it was tried with, and compares their SHA
 - It follows each website's `robots.txt`, takes a break when a website asks for one, and leaves it alone for an hour if it refuses a request.
 - A website that is not ticked in **Review** is not contacted, except to save a wallpaper that you approved.
 
+**When a website changes.** If the app no longer understands a website's lists, or ten cars in a row on wsupercars or thirty posts on Supercars.net have no picture at all, it stops reading that website's lists for six hours and says so. What it could not read does not count as read, so nothing is missed after an update. Previews and pictures that it knows already are still loaded. If five previews in a row are gone, it leaves the website alone for an hour and tries those again after the next start. For comparison: among 390 cars and posts of these two websites, at most 4 in a row had no photos, and none of 2,864 previews was gone.
+
 Once a day, the app also asks GitHub for the number of its newest version. It sends nothing about you or your choices. You can turn this off in **Settings**.
 
 When you press **Update**, it downloads that version from the project's releases on GitHub, and compares it with the SHA-256 checksum that GitHub gives for it. A file that differs is deleted and not used. The installed app then runs the new installer. The portable app replaces only its own program files, and puts the old ones back if that fails. `data`, `model` and everything else in its folder are left alone.
 
 Wallhaven and Alpha Coders are asked only for wallpapers at least as large as your screen. Supercars.net often has pictures 1920 or 2560 pixels wide and no larger ones. Those under 1400 are left out, and so are galleries for its paying members.
 
+## Security
+
+- The app's page is only served to your own computer. Requests from other websites in your browser are refused.
+- Only JPEG, PNG and WebP pictures are opened, and BMP in your own folders. A preview may be 10 MB at most, and a picture 100 MB.
+- Pictures and lists are only taken from the website's own addresses, over a secure connection. A click on a title only opens a page of that website.
+- The packages are made by GitHub from the public code, with exactly the versions in [requirements-packages.txt](requirements-packages.txt). They are not signed.
+
+To report a problem, see [SECURITY.md](SECURITY.md).
+
 ## Files in the data folder
 
-`library.db` holds your choices and settings, `thumbs` the previews, `originals` the whole pictures of wallpapers whose framing you have not checked yet, and `app.log` any errors. When a new version changes how the library is stored, it first keeps a copy named `library-before-upgrade.db`.
+`library.db` holds your choices and settings, `thumbs` the previews, `originals` the whole pictures of wallpapers whose framing you have not checked yet, and `app.log` when the app was started and any errors. **Show the error log…** in **Settings** shows the end of it, without your user name. When a new version changes how the library is stored, it first keeps a copy named `library-before-upgrade.db`.
 
 A backup is a zip file with the library and the previews. When you restore one, the app keeps what was there as `library-before-restore.db` and `thumbs-before-restore`, until you restore another one. A backup that turns out to be damaged at that point is kept as `restore-failed.zip`, and your library stays as it was.
 

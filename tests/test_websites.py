@@ -73,8 +73,8 @@ class FakeSupercars(FakeAnswers):
             return [{"id": 56, "name": "Ferrari"}, {"id": 57, "name": "Ferrari Classiche"}]
         return self.posts
 
-    def get(self, url, params=None, timeout=None):
-        reply = super().get(url, params, timeout)
+    def get(self, url, params=None, timeout=None, stream=False):
+        reply = super().get(url, params, timeout, stream)
         reply.headers["X-WP-Total"] = "15"
         return reply
 

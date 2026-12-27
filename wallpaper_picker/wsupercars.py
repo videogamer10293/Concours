@@ -21,6 +21,7 @@ class WSupercars(Site):
     name = "wsupercars"
     title = "wsupercars"
     domain = "wsupercars.com"
+    most_empty = CARS_PER_PAGE
 
     def brands(self) -> list[tuple[int, str]]:
         """The brands that the user can choose from, for all websites."""
@@ -55,6 +56,7 @@ class WSupercars(Site):
     def _car(self, post: dict) -> Car:
         page = _DesktopWallpapers(self._ours)
         page.feed(post["content"]["rendered"])
+        self._expect_pictures(any(sizes for _, sizes in page.found))
         return Car(
             number=str(post["id"]), date=post["date"], title=html.unescape(post["title"]["rendered"]), link=post["link"],
             brands=post["categories"], wallpapers=[(photo_id(thumb), thumb, sizes) for thumb, sizes in page.found if sizes],

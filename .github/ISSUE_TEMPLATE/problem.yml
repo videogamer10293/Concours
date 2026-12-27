@@ -1,0 +1,36 @@
+name: Report a problem
+description: Something does not work, or not as you expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for telling. Everyone can read what you write here, so leave out anything private.
+        If you found a security problem, please use the [private form](https://github.com/videogamer10293/Concours/security/advisories/new) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what did you see? You can drop a screenshot here.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of Concours
+      description: It is at the bottom of Settings.
+    validations:
+      required: true
+  - type: dropdown
+    id: windows
+    attributes:
+      label: Your system
+      options: [Windows 11, Windows 10, Another one]
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Error log
+      description: Optional. In Settings, under About, choose "Show the error log…" and then Copy. Read it before you paste it here.
+      render: text

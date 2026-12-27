@@ -21,7 +21,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
-      - run: python -m pip install -r requirements.txt pyinstaller
+      - run: python -m pip install --require-hashes -r requirements-packages.txt
       - run: python -m unittest
       - run: python package.py
       - uses: actions/upload-artifact@v7

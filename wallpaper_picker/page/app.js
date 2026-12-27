@@ -541,7 +541,7 @@ function paintWebsites() {
     box.checked = usable && !app.without[view].includes(name);
     box.dataset.name = name;
     box.addEventListener("change", () => {
-      box.blur(); // so that Space opens the full-screen view again
+      letGo();
       if (!usable) {
         box.checked = false;
         return act(() => openSettings("alphacoders-key"));
@@ -554,7 +554,9 @@ function paintWebsites() {
     if (!usable) label.append(quiet("(needs a key)"));
     return label;
   });
+  const focused = $("websites").contains(document.activeElement) && document.activeElement.dataset.name;
   $("websites").replaceChildren(quiet("Websites"), ...boxes);
+  if (focused) $("websites").querySelector(`[data-name="${focused}"]`).focus();
 }
 
 function quiet(text) {
@@ -650,6 +652,7 @@ function paintViews() {
     $("update-link").hidden = $("update-skip").hidden = Boolean(step);
   }
   if (app.restoring && !$("restore").open) askToClose();
+  if (app.welcome && !welcomed && !$("welcome").open) openWelcome();
   const { state, step, there, size } = app.setup;
   if (state === "working" && step !== "removing" && there < size) {
     $("open-model").querySelector(".count").textContent = `${Math.floor(100 * there / size)}%`;
@@ -722,7 +725,7 @@ function showTrouble(text) {
 
 let toastTimer;
 function say(text, seconds = 5) {
-  (document.querySelector("dialog[open]") ?? document.body).append($("toast")); // an open dialog covers the rest of the page
+  ([...document.querySelectorAll("dialog[open]")].at(-1) ?? document.body).append($("toast")); // an open dialog covers the rest of the page
   $("toast").textContent = text;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { $("toast").textContent = ""; }, 1000 * seconds);
@@ -1140,9 +1143,9 @@ function rateTable(title, rows, end) {
   const table = document.createElement("table");
   table.createCaption().textContent = title;
   const head = table.createTHead().insertRow();
-  for (const text of ["", "", "Approved", ""]) {
-    const cell = document.createElement("th");
-    cell.scope = "col";
+  for (const text of [title.slice(0, -1), "", "Approved", ""]) {
+    const cell = document.createElement(text ? "th" : "td");
+    if (text) cell.scope = "col";
     cell.textContent = text;
     head.append(cell);
   }
@@ -1236,11 +1239,16 @@ $("open-filters").addEventListener("click", () => {
   $("filter-words").focus();
 });
 $("filters-close").addEventListener("click", () => $("filters").close());
-const DIALOGS = ["settings", "filters", "brands", "slideshow", "restore"];
-for (const id of DIALOGS) {
-  // Otherwise the button that opened it keeps the focus, and Space opens it again.
-  $(id).addEventListener("close", () => document.activeElement.blur());
+const DIALOGS = ["settings", "filters", "brands", "slideshow", "restore", "log", "welcome"];
+let byKey = false; // whether the last button on the page itself was pressed with the keyboard
+document.addEventListener("click", (event) => { if (!document.querySelector("dialog[open]")) byKey = event.detail === 0; }, true);
+/** After a click, the focus goes back to the wallpapers, or Space would press the same button again. With the keyboard it stays where it was. */
+function letGo() {
+  if (byKey || document.querySelector("dialog[open]")) return;
+  document.activeElement.blur();
+  cards[current]?.node.focus({ preventScroll: true });
 }
+for (const id of DIALOGS) $(id).addEventListener("close", letGo);
 
 const describe = ({ kind, keep, text }) => `${keep ? "Show only" : "Hide"} ${kind === "title" ? "titles with" : "pictures that show"} ${text}`;
 
@@ -1320,6 +1328,7 @@ async function openSettings(field) {
   paintScreenChoice();
   $("settings-error").textContent = "";
   $("version").textContent = `Version ${app.version}`;
+  $("report").href = `${$("report").href.split("&")[0]}&version=${app.version}`;
   removeKey = false;
   paintKey();
   $("settings").showModal();
@@ -1469,6 +1478,66 @@ $("update-skip").addEventListener("click", () => act(async () => {
   paint();
 }));
 
+// ---------- Problems ----------
+
+$("open-log").addEventListener("click", () => act(async () => {
+  $("log-text").value = (await ask("/api/log")).text;
+  $("log").showModal();
+  $("log-text").scrollTop = $("log-text").scrollHeight; // the newest is at the end
+}));
+$("log-close").addEventListener("click", () => $("log").close());
+$("log-copy").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText($("log-text").value);
+  } catch { // not allowed in every window
+    $("log-text").select();
+    document.execCommand("copy");
+  }
+  say("Copied. You can paste it into your report.");
+});
+
+// ---------- The first start ----------
+
+const ABOUT_WEBSITES = {
+  wsupercars: "new and rare cars, mostly the manufacturers’ own pictures",
+  "supercars.net": "galleries of new cars, cars for sale and motorsport",
+  wallhaven: "added by its users: photos, but also art and game pictures",
+};
+
+let welcomed = false; // an answer from just before that may still be on its way
+function openWelcome() {
+  $("welcome-websites").replaceChildren(...app.websites.filter(({ ready }) => ready).map(({ name, title }) => {
+    const label = document.createElement("label"), box = document.createElement("input"), text = document.createElement("span");
+    label.className = "check";
+    box.type = "checkbox";
+    box.checked = true;
+    box.dataset.name = name;
+    text.append(title, " ", quiet(ABOUT_WEBSITES[name] ?? ""));
+    label.append(box, text);
+    return label;
+  }));
+  $("welcome-folder").value = app.settings.folder;
+  $("welcome-error").textContent = "";
+  $("welcome").showModal();
+}
+$("welcome").addEventListener("cancel", (event) => event.preventDefault()); // or the page would stay empty without a reason
+$("welcome-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const boxes = [...$("welcome-websites").querySelectorAll("input")];
+  if (!boxes.some(({ checked }) => checked)) {
+    $("welcome-error").textContent = "Choose at least one website.";
+    return;
+  }
+  const off = boxes.filter(({ checked }) => !checked).map(({ dataset }) => dataset.name);
+  try {
+    await changeSettings({ folder: $("welcome-folder").value.trim(), without: { review: off, hidden: off }, welcomed: true });
+    welcomed = focusFirst = true;
+    $("welcome").close();
+  } catch (error) {
+    $("welcome-error").textContent = error.message;
+  }
+});
+
 // ---------- Buttons and keys ----------
 
 /** Run an action and tell the user if it fails. */
@@ -1486,7 +1555,7 @@ $("skip-others").addEventListener("click", () => act(skipOthers));
 $("frame-all").addEventListener("click", () => act(frameAll));
 for (const [id, name] of [["hide-white", "hide_white"], ["only-wide", "only_wide"], ["hide-renders", "hide_renders"], ["only-photos", "only_photos"], ["likely-first", "likely_first"]]) {
   $(id).addEventListener("change", (event) => {
-    event.target.blur(); // so that Space opens the full-screen view again
+    letGo();
     if (event.target.checked && ["hide_renders", "only_photos"].includes(name) && app.setup.state !== "ready") {
       event.target.checked = false;
       show("model");

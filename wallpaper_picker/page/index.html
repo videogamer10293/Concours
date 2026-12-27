@@ -26,6 +26,7 @@
     </div>
   </header>
 
+  <main>
   <section class="tools" id="websites" role="group" aria-label="Websites to show in this list"></section>
   <section class="tools for-review" aria-label="What to show">
     <button type="button" id="open-brands">All brands</button>
@@ -98,11 +99,12 @@
     <p class="quiet">A skipped car counts as one wallpaper that you did not approve.</p>
   </section>
 
-  <main id="grid" aria-label="Wallpapers"></main>
+  <div id="grid" role="group" aria-label="Wallpapers"></div>
   <div id="end">
     <p id="end-text" role="status"></p>
     <button type="button" id="end-button" hidden></button>
   </div>
+  </main>
 
   <footer>
     <p class="keys">
@@ -293,12 +295,51 @@
       <p class="quiet">Concours is free software under the
         <a href="https://www.gnu.org/licenses/gpl-3.0.html" target="_blank" rel="noopener noreferrer">GNU GPL, version 3</a>, and comes
         without any warranty. Its code is on <a href="https://github.com/videogamer10293/Concours" target="_blank" rel="noopener noreferrer">GitHub</a>.</p>
+      <div class="screen">
+        <a id="report" class="button" href="https://github.com/videogamer10293/Concours/issues/new?template=problem.yml" target="_blank" rel="noopener noreferrer">Report a problem…</a>
+        <button type="button" id="open-log">Show the error log…</button>
+      </div>
+      <p class="quiet">A report opens a form on GitHub in your browser, which needs a free account there. The app sends nothing by itself.</p>
       <p id="settings-error" role="alert"></p>
       <div class="buttons">
         <span id="version" class="quiet"></span>
         <button type="button" id="settings-cancel">Cancel</button>
         <button type="submit" class="main">Save</button>
       </div>
+    </form>
+  </dialog>
+
+  <dialog id="log" aria-labelledby="log-title">
+    <h2 id="log-title">Error log</h2>
+    <p class="quiet">This can help to find out what went wrong. Your user name is left out, but names of other folders and files can be in it.
+      Read it before you put it in a report, because everyone can see those.</p>
+    <textarea id="log-text" readonly spellcheck="false" aria-labelledby="log-title"></textarea>
+    <div class="buttons">
+      <button type="button" id="log-close">Close</button>
+      <button type="button" id="log-copy" class="main">Copy</button>
+    </div>
+  </dialog>
+
+  <dialog id="welcome" aria-labelledby="welcome-title">
+    <form id="welcome-form">
+      <h2 id="welcome-title">Welcome to Concours</h2>
+      <p>You see car photos one after another, and approve the ones you want as wallpaper.</p>
+      <fieldset>
+        <legend>Where should the photos come from?</legend>
+        <div id="welcome-websites"></div>
+        <p class="quiet">Nothing is loaded before you press Start. You can change this at any time, and add Alpha Coders in Settings with a free key.</p>
+      </fieldset>
+      <label for="welcome-folder">Where should approved wallpapers be saved?</label>
+      <input id="welcome-folder" type="text" required spellcheck="false" autocomplete="off">
+      <h3>Three keys are all you need</h3>
+      <ul class="three">
+        <li><kbd>A</kbd> approve</li>
+        <li><kbd>X</kbd> reject</li>
+        <li><kbd>S</kbd> skip that car</li>
+      </ul>
+      <p class="quiet">Press <kbd>Space</kbd> to see the photos one at a time. There, <kbd>↑</kbd> approves, <kbd>↓</kbd> rejects and <kbd>→</kbd> skips.</p>
+      <p id="welcome-error" class="error" role="alert"></p>
+      <div class="buttons"><button type="submit" class="main">Start</button></div>
     </form>
   </dialog>
 

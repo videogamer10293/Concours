@@ -75,7 +75,7 @@ class FakeSession:
     def repeated(self, part) -> list:
         return [url for url, times in Counter(self.asked).items() if part in url and times > 1]
 
-    def get(self, url, params=None, timeout=None):
+    def get(self, url, params=None, timeout=None, stream=False):
         self.asked.append(url)
         status = next((code for part, code in self.broken.items() if part in url), 200)
         body, headers = b"", dict(self.answer_headers)
@@ -102,7 +102,7 @@ class FakeSession:
                 else:
                     body = photo(number, position)
         reply = requests.Response()
-        reply.status_code, reply._content, reply.url = status, body, url
+        reply.status_code, reply._content, reply._content_consumed, reply.url = status, body, True, url
         reply.headers.update(headers)
         return reply
 
@@ -141,12 +141,12 @@ class FakeAnswers:
         self.status = 200
         self.down = False
 
-    def get(self, url, params=None, timeout=None):
+    def get(self, url, params=None, timeout=None, stream=False):
         self.asked.append((url, params or {}))
         if self.down:
             raise requests.ConnectionError(f"could not reach {url} with {params}")
         reply = requests.Response()
-        reply.url, reply.status_code = url, self.status
+        reply.url, reply.status_code, reply._content_consumed = url, self.status, True
         if url.endswith("/robots.txt"):
             reply.status_code, reply._content = 200, b"User-agent: *\nAllow: /\n"
         elif url.endswith((".jpg", ".webp")):

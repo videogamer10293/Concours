@@ -14,13 +14,13 @@ import webbrowser
 from pathlib import Path
 
 import requests
-from PIL import Image
 
-from . import backup, updates, window
+from . import backup, report, updates, window
 from .alphacoders import AlphaCoders
 from .cars import Cars
 from .model import Model
 from .picker import Picker
+from .pictures import open_picture
 from .server import EARLIER_NAME, NAME, Server
 from .supercars_net import SupercarsNet
 from .wallhaven import Wallhaven
@@ -60,7 +60,7 @@ def main() -> None:
     chosen = options.parse_args()
     if chosen.find_car:
         cars = Cars()
-        with Image.open(chosen.find_car[0]) as picture:
+        with open_picture(chosen.find_car[0]) as picture:
             answer = {"car": cars.find(picture), "works": not cars.broken}
         chosen.find_car[1].write_text(json.dumps(answer), encoding="utf-8")
         return None
@@ -79,7 +79,8 @@ def main() -> None:
         return window.tell(problem)
     data.mkdir(parents=True, exist_ok=True)
     if sys.stdout is None:  # started without a terminal, so keep messages and errors in a file
-        sys.stdout = sys.stderr = open(data / "app.log", "a", encoding="utf-8", buffering=1)
+        report.begin(data)
+        sys.stdout = sys.stderr = open(data / report.LOG, "a", encoding="utf-8", buffering=1)
     try:
         run(chosen.port, data, own_window, open_browser=chosen.browser, updates_from=chosen.updates_from)
     except Exception:
@@ -146,7 +147,7 @@ def run(port: int, data: Path, own_window: bool, open_browser: bool, updates_fro
     server.picker = Picker(data, [WSupercars(), Wallhaven(), AlphaCoders(), SupercarsNet()], Model(HOME / "model", data / "model.log"),
                            default_folder=_pictures() / "Car Wallpapers", home=HOME if PORTABLE else None,
                            runtime=Path(sys._MEIPASS) / "runtime" if PACKAGED else None, screens=window.screens,
-                           updater=updater, cars=Cars())
+                           updater=updater, cars=Cars(), welcome=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         server.picker.start()

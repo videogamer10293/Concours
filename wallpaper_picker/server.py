@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+from . import report
 from .backup import CHOSEN, BackupError
 from .picker import DECISIONS, VIEWS, Picker
 from .site import SiteError
@@ -88,6 +89,8 @@ class Handler(BaseHTTPRequestHandler):
             self._picture(self._full(int(picture[1]), framing=True)[1])
         elif url.path == "/api/state":
             self._json(self._state())
+        elif url.path == "/api/log":
+            self._json({"text": report.text(picker.data)})
         elif url.path == "/api/statistics":
             self._json(picker.statistics())
         elif url.path == "/api/slideshow":
@@ -274,7 +277,9 @@ class Handler(BaseHTTPRequestHandler):
         """Answer only our own page, so other websites in the same browser cannot drive the app."""
         ours = {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}
         origin = self.headers.get("Origin")
-        if self.headers.get("Host") not in ours or (origin and origin not in {f"http://{host}" for host in ours}):
+        # Browsers say where a request comes from. "none" is the user, who opened the address
+        elsewhere = self.headers.get("Sec-Fetch-Site", "none") not in ("same-origin", "none")
+        if elsewhere or self.headers.get("Host") not in ours or (origin and origin not in {f"http://{host}" for host in ours}):
             self.close_connection = True
             raise BadRequest("This address only answers the app's own page.")
 

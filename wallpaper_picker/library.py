@@ -31,6 +31,7 @@ DEFAULTS = {"brands": [],             # to show only these. Empty: all
             "alphacoders_key": None,
             "likely_first": True,     # brands and websites that the user approves more often
             "zoom": 1,                # of the photo in the middle of the full-screen view
+            "welcomed": False,        # the user has seen the first page and chosen the websites there
             "updates": True,          # look for a new version once a day
             "update": None,           # when the app last did that, and the version it found
             "skipped_update": None}   # the version that the user does not want to hear about
@@ -198,6 +199,10 @@ class Library:
         self.decisions = 0  # goes up when something changes about what was decided
         with self.db:  # thumbnails that kept failing get another chance each time the app starts
             self.db.execute("UPDATE wallpapers SET thumb = 0 WHERE thumb = -2")
+
+    @property
+    def is_new(self) -> bool:
+        return not self._one("SELECT 1 FROM cars LIMIT 1")
 
     def close(self) -> None:
         with self.lock:

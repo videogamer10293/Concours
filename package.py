@@ -67,6 +67,7 @@ def main() -> None:
         "--add-data", f"{ROOT / 'wallpaper_picker/icon.ico'};wallpaper_picker",
         "--add-data", f"{ROOT / 'wallpaper_picker/cars.onnx'};wallpaper_picker",
         *(f"--exclude-module=onnxruntime.{part}" for part in ("transformers", "quantization", "tools", "datasets", "backend")),
+        *(f"--exclude-module=PIL.{part}" for part in ("_avif", "_imagingtk")),  # not needed, see pictures.py
         "--distpath", str(dist), "--workpath", str(build), "--specpath", str(build), str(build / "start.py"),
     ], check=True)
     app = dist / NAME

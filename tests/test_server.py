@@ -51,6 +51,14 @@ class TheLocalServer(unittest.TestCase):
         self.assertEqual(self.get(f"/thumb/{cards[0]['id']}").content, photo(1, 0))
         self.assertEqual(self.get("/api/state").json()["counts"]["review"], 1)
 
+    def test_refuses_what_other_websites_ask(self):
+        for where, status in (("cross-site", 400), ("same-site", 400), ("same-origin", 200), ("none", 200)):
+            self.assertEqual(self.get("/api/state", **{"Sec-Fetch-Site": where}).status_code, status, where)
+        self.assertEqual(self.get("/api/backup", **{"Sec-Fetch-Site": "cross-site"}).status_code, 400)
+
+    def test_shows_the_error_log(self):
+        self.assertRegex(self.get("/api/log").json()["text"], r"^Concours \d+\.\d+\.\d+ on ")
+
     def test_records_decisions(self):
         cards = self.get("/api/cards?view=review&limit=24").json()
         self.assertEqual(self.post("/api/decide", {"decisions": {cards[0]["id"]: "rejected"}}).json(), {"messages": []})

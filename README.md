@@ -4,6 +4,8 @@ At a concours, judges look at beautiful cars one by one and choose the best. Wit
 
 Concours shows you car photos from several websites. You approve the ones you like, and it saves them in one folder, in the best size for your screen. Press one button, and Windows shuffles them on your desktop.
 
+![The Review tab of Concours: a page of cars, each with the buttons Approve, Reject and Skip car](docs/review.jpg)
+
 - **Quick to use:** one key to approve, one to reject, one to skip a car.
 - **Less to look through:** photos with a very white background are set aside for you, and you can hide brands or add filters of your own.
 - **The car stays in view:** when a photo has another shape than your screen, the app keeps the part with the car in the middle.
@@ -26,11 +28,15 @@ The app's window needs Microsoft Edge WebView2, which most computers already hav
 
 ## Pick your first wallpapers
 
-1. Open Concours. The first photos appear within a few seconds.
+1. Open Concours, choose the websites that the photos should come from, and press **Start**. The first photos appear within a few seconds.
 2. Press `Space` to see them one at a time.
 3. Press `↑` to approve a photo, `↓` to reject it, or `→` to skip that car.
 
-Approved wallpapers are saved in **Pictures > Car Wallpapers**. You can choose another folder in **Settings**.
+![One photo at a time: the one to decide about is large, with the one before above it and the next one below it](docs/one-at-a-time.jpg)
+
+*The cars in these pictures are drawn. In the app you see photos.*
+
+Approved wallpapers are saved in **Pictures > Car Wallpapers**, unless you choose another folder at the start or later in **Settings**.
 
 You first see one photo of each car. If you approve or reject it, the other photos of that car follow. When you look at one photo at a time, no new car comes up until you have decided about all of them. If you skip the car, you see no more of it.
 
@@ -155,7 +161,15 @@ The wallpapers themselves are not in the backup. Concours downloads any that are
 
 **Why does it stop loading?** It keeps up to 60 wallpapers ready and then waits until you have decided about some, so it does not burden the websites.
 
+**What if a website changes?** Then the app may not be able to read it any more. It says so, leaves it alone for some hours, and goes on with the other websites. An update of Concours can usually fix it, so please report it if it lasts.
+
 **Does it work on a Mac or on Linux?** It should, but it has not been tested there and takes a few more steps. See [Run it without the packages](DETAILS.md#run-it-without-the-packages).
+
+## When something goes wrong
+
+In **Settings**, under **About**, choose **Report a problem…**. That opens a form on GitHub, where you need a free account. Say what you did and what happened. **Show the error log…** gives you technical details that you can copy into it. Read them first, because everyone can see your report. The app sends nothing by itself.
+
+If you found a security problem, please [report it in private](SECURITY.md).
 
 ## Be fair to the websites and photographers
 

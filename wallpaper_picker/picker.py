@@ -21,6 +21,7 @@ from .filters import is_very_white
 from .library import ALL_BRANDS, COUNTED, FOUND, Library
 from .model import ART, CAR, OWN, RENDER, THRESHOLD, Model, ModelError
 from .model_setup import ModelSetup
+from .pictures import IN_FOLDERS, open_picture
 from .site import DAY, NotFound, Site, SiteError
 from .sizes import USUAL_CUT, best_first, cut_around, part_for, sharpness
 from .wsupercars import WSupercars
@@ -42,6 +43,7 @@ TO_CHOOSE_FROM = 60            # cars to know of on each website, so that the li
 UPDATES_AFTER = DAY            # seconds before looking for a new version of the app again...
 UPDATES_RETRY = 6 * 60 * 60    # ...or if there was no answer
 TRIES = 3
+MISSING = 5                    # previews in a row that a website no longer has. Then it has changed, and they are not given up
 VIEWS = ("review", "hidden", "approved", "framing", "rejected")
 DECISIONS = ("new", "approved", "rejected", "skipped")
 MOST_FILTERS = 20              # of the user's own
@@ -61,10 +63,11 @@ REASONS = {"have": "You already have this one", "white": "White background", "no
 class Picker:
     def __init__(self, data: Path, sites: list[Site], model: Model, default_folder: Path, home: Path | None = None,
                  runtime: Path | None = None, screens: Callable[[], list[tuple[int, int]]] = list,
-                 updater: updates.Updater | None = None, cars: Cars | None = None):
+                 updater: updates.Updater | None = None, cars: Cars | None = None, welcome: bool = False):
         """`home` is the app's folder, if it may be moved. Folders and files inside it are remembered from there.
         `screens` finds the resolutions of this computer's screens, if it can. `updater` is for new versions of the app.
-        `cars` finds the car in a picture. Without it, the user or Windows chooses which part shows."""
+        `cars` finds the car in a picture. Without it, the user or Windows chooses which part shows.
+        `welcome`: someone who is new chooses the websites first, and none of them is contacted before that."""
         self.home, self.data, self.updater, self.cars = home, data, updater, cars
         self.thumbs = data / "thumbs"
         self.originals = data / "originals"  # whole pictures of which the user has not yet seen which part was saved
@@ -72,6 +75,7 @@ class Picker:
             folder.mkdir(parents=True, exist_ok=True)
         self.sites = {site.name: site for site in sites}
         self.library = Library(data / "library.db", mixed=" ".join(site.name for site in sites if site.mixed))
+        self.welcome = welcome and self.library.is_new and not self.library.settings()["welcomed"]
         self.looks = looks.Album({wallpaper: looks.from_text(look) for wallpaper, look in self.library.looks().items()})
         self.existing = looks.Album({one["id"]: looks.from_text(one["look"]) for one in self.library.existing().values()})
         self.matching = threading.Lock()  # held while a new picture is compared and added to one of these two
@@ -90,6 +94,7 @@ class Picker:
         self.upcoming: list[int] = []  # the cars after it, in the order of the page
         self.loading = Counter()   # thumbnails that are on their way from each website
         self.failures = Counter()  # failed tries per wallpaper since the app started
+        self.missing: dict[str, list[int]] = {site.name: [] for site in sites}  # the last previews that were not there, in a row
         self.problems: dict[str, str] = {}  # what went wrong in each worker, until it works again
         self.stopping = False
         self.news = 0              # goes up whenever there may be something new to do
@@ -100,7 +105,7 @@ class Picker:
         self.threads = [threading.Thread(target=self._run, args=work, daemon=True) for work in (
             ("checks", self.check, self._until_model), ("folders", self.look_at_existing, lambda: None),
             ("updates", self.look_for_update, lambda: 60 * 60),
-            *((site.name, lambda site=site: self.load(site), lambda site=site: site.rest_left() or None) for site in sites))]
+            *((site.name, lambda site=site: self.load(site), lambda site=site: site.rest_left() or site.changed_left() or None) for site in sites))]
         self.screens = screens
         self.page_screen: list[int] | None = None  # the screen that the page is on, once it has told
         self._forget_guess()
@@ -215,6 +220,7 @@ class Picker:
         settings = self.library.settings()
         existing, update, skipped = settings["existing"], settings.pop("update"), settings.pop("skipped_update")
         settings.pop("restored", None)
+        settings.pop("welcomed")
         without, key = settings.pop("without"), settings.pop("alphacoders_key")
         screen = {"chosen": settings["screen"] is not None, "largest": settings.pop("largest_screen"), "page": self.page_screen}
         return {
@@ -230,7 +236,8 @@ class Picker:
             "without": {view: without.get(view, []) for view in VIEWS},
             "filtering": filtering,
             "loading": "ready" if counts["review"] >= BATCH else filtering,
-            "trouble": " ".join([site.trouble for site in self._chosen("review") if site.rest_left()])
+            "trouble": " ".join(dict.fromkeys(site.trouble if site.rest_left() else site.changed for site in self._chosen("review")
+                                              if site.rest_left() or site.changed_left()))
             or next(iter(self.problems.values()), None),
             "existing": {"known": len(self.existing.looks), "left": len(self.to_look_at)},
             "model": {"state": self.model.state, "detail": self.model.detail},
@@ -240,6 +247,7 @@ class Picker:
             "ahead": self.ahead,
             "unattended": UNATTENDED,
             "version": __version__,
+            "welcome": self.welcome,
             "update": ({"version": update["version"], "link": updates.link(update["version"])} | self.updater.state()
                        if self.updater and settings["updates"] and update and update["version"] not in (None, skipped)
                        and updates.is_newer(update["version"], __version__) else None),
@@ -276,7 +284,8 @@ class Picker:
             return "finished"
         if self.loaded >= UNATTENDED and not unscored:
             return "paused"
-        return "working" if unscored or any(not site.rest_left() for site in unfinished) else "waiting"
+        return "working" if unscored or any(
+            not site.rest_left() and (not site.changed_left() or by_site.get(site.name, {}).get("unseen")) for site in unfinished) else "waiting"
 
     def _is_finished(self, site: Site, by_site: dict) -> bool:
         lists = [self.library.progress(site.name, brand) for brand in self._brands()]
@@ -324,7 +333,7 @@ class Picker:
                 centered = cut_around(tuple(map(float, w["middle"].split())), tuple(map(int, size.split("x"))), screen)
             automatic = view == "rejected" and w["decision"] == "new"  # a clear duplicate
             cards.append({
-                "id": w["id"], "title": w["title"], "link": w["link"],
+                "id": w["id"], "title": w["title"], "link": site.page_of(w["link"]),
                 "decision": "rejected" if automatic else w["decision"], "automatic": automatic,
                 "reason": (COPIES[w["copy_of"]] if w["reason"] == "copy" else own.get(w["own"]) if w["reason"] == "own"
                            else REASONS.get(w["reason"])),
@@ -449,7 +458,7 @@ class Picker:
             before.unlink(missing_ok=True)
 
     def _fits(self, file: Path) -> bool:
-        with Image.open(file) as picture:  # the screen may be another one than when this was saved
+        with open_picture(file) as picture:  # the screen may be another one than when this was saved
             return cut_around((0.5, 0.5), picture.size, self.screen) is None
 
     def unframe(self, wallpapers: list[int]) -> None:
@@ -545,6 +554,8 @@ class Picker:
         for name, value in changes.items():
             if name in ("hide_white", "hide_renders", "only_photos", "only_wide", "highest", "center", "likely_first", "updates"):
                 valid = isinstance(value, bool)
+            elif name == "welcomed":
+                valid = value is True
             elif name == "without":  # {list: [websites to leave out of it]}, only for the lists that change
                 valid = (isinstance(value, dict) and set(value) <= set(VIEWS)
                          and all(isinstance(names, list) and all(name in self.sites for name in names) for names in value.values()))
@@ -583,6 +594,7 @@ class Picker:
             changes["without"] = self.library.settings()["without"] | changes["without"]
         screen = self.screen
         self.library.change_settings(changes)
+        self.welcome = self.welcome and "welcomed" not in changes
         self._set_up_sites()
         self._if_new_screen(screen)
         if {"hide_renders", "only_photos", "without"} & set(changes):
@@ -709,7 +721,7 @@ class Picker:
         if site.rest_left():
             return False
         sites = self._chosen("review")
-        chosen = site in sites
+        chosen = site in sites and not self.welcome
         if chosen and self._try(site, self._load_watched) or chosen and self._try(site, self._refresh_lists):
             return True
         by_site = self.library.counts(self.model_in_use)
@@ -780,7 +792,7 @@ class Picker:
     def _center(self, data: bytes) -> float | None:
         """The part of a full picture that has the car in the middle. None if it fits the screen or there is no car."""
         try:
-            with Image.open(io.BytesIO(data)) as picture:
+            with open_picture(data) as picture:
                 size = picture.size
                 if cut_around((0.5, 0.5), size, self.screen) is None:
                     return None
@@ -893,14 +905,16 @@ class Picker:
 
     def _refresh_lists(self, site: Site) -> bool:
         """Now and then, look for new brands and for new cars at the top of the lists."""
+        if site.changed_left():
+            return False
         if isinstance(site, WSupercars) and time.time() - self.library.settings().get("brands_read", 0) > BRANDS_AFTER:
-            self.library.set_brands(site.brands())
+            self.library.set_brands(site.read(site.brands))
             self.library.change_settings({"brands_read": time.time()})
             return True
         for brand in self._brands():
             progress = self.library.progress(site.name, brand)
             if progress and progress["newest"] and (time.time() - progress["checked"] >= NEW_CARS_AFTER or progress["checking"]):
-                page = site.newer(self._brand(brand), progress, self.library.cars_on(site.name, brand, progress["newest"]))
+                page = site.read(site.newer, self._brand(brand), progress, self.library.cars_on(site.name, brand, progress["newest"]))
                 self.library.add_newer(site.name, brand, page.cars, page.last, in_order=isinstance(site, WSupercars))
                 return True
         return False
@@ -942,7 +956,7 @@ class Picker:
         wallpaper = self.library.next_without_thumbnail([site.name], opened)
         if opened and not wallpaper:
             return False
-        lists = {} if opened else {brand: self.library.progress(site.name, brand) for brand in self._brands()}
+        lists = {} if opened or site.changed_left() else {brand: self.library.progress(site.name, brand) for brand in self._brands()}
         unread = [brand for brand, progress in lists.items() if not progress]
         more = bool(unread) and self.turns[site.name] % 4 == 0  # with several brands, every list gets started soon
         if not opened and self.turns[site.name] % 2 and self.library.likely_first():  # there should be some cars to choose from
@@ -963,7 +977,7 @@ class Picker:
     def _read_list(self, site: Site, brand: int) -> None:
         """The next cars on the list of one brand."""
         progress = self.library.progress(site.name, brand)
-        page = site.older(self._brand(brand), progress, progress and self.library.cars_on(site.name, brand, progress["oldest"]))
+        page = site.read(site.older, self._brand(brand), progress, progress and self.library.cars_on(site.name, brand, progress["oldest"]))
         self.library.add_older(site.name, brand, page.cars, page.last, in_order=isinstance(site, WSupercars))
 
     def _fetch_thumbnail(self, site: Site, wallpaper: dict) -> None:
@@ -972,7 +986,7 @@ class Picker:
         try:
             data = site.thumbnail(wallpaper["thumb_url"])
         except NotFound:
-            return self.library.no_thumbnail(wallpaper["id"])
+            return self._no_thumbnail(site, wallpaper["id"])
         except SiteError:
             if self._failed_too_often(wallpaper["id"]):
                 self.library.no_thumbnail(wallpaper["id"], for_now=True)
@@ -981,9 +995,22 @@ class Picker:
             self.loading[site.name] = 0
         picture = _open(data)
         if not picture:
-            return self.library.no_thumbnail(wallpaper["id"])
+            return self._no_thumbnail(site, wallpaper["id"])
+        self.missing[site.name].clear()
         self._thumbnail_file(wallpaper["id"]).write_bytes(data)
         self.library.set_thumbnail(wallpaper["id"], white=is_very_white(picture))
+
+    def _no_thumbnail(self, site: Site, wallpaper: int) -> None:
+        """The website no longer has this photo. If that happens again and again, it keeps its previews somewhere else now."""
+        self.library.no_thumbnail(wallpaper)
+        missing = self.missing[site.name]
+        missing.append(wallpaper)
+        if len(missing) >= MISSING:
+            for one in missing:
+                self.library.no_thumbnail(one, for_now=True)
+            missing.clear()
+            raise site._rest(60 * 60, f"The previews of {site.title} are not where they were, so it may have changed. Trying again in an hour. "
+                                      "If this lasts, please report it in Settings, under About.")
 
     def _save_one(self, site: Site) -> bool:
         """Download one approved wallpaper, in the best size for the user's screen or the highest there is."""
@@ -1056,7 +1083,7 @@ def _own_reason(own: dict) -> str:
 def _open(data: bytes) -> Image.Image | None:
     """The decoded picture, or None if this is not a complete picture."""
     try:
-        picture = Image.open(io.BytesIO(data))
+        picture = open_picture(data)
         picture.load()
         return picture
     except (OSError, SyntaxError, Image.DecompressionBombError):
@@ -1066,7 +1093,7 @@ def _open(data: bytes) -> Image.Image | None:
 def _open_small(file: Path) -> Image.Image | None:
     """A wallpaper from the user's folder, made small. For a JPEG that is much faster than decoding all of it."""
     try:
-        with Image.open(file) as picture:
+        with open_picture(file, IN_FOLDERS) as picture:
             if picture.width < SMALLEST_EXISTING:
                 return None
             picture.draft("RGB", (800, 450))

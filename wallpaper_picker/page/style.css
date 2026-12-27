@@ -58,6 +58,8 @@ button.main:hover { background: #ffffff; }
 
 /* Header, tools and footer */
 
+main { display: contents; } /* it is there for screen readers */
+
 header, footer, .tools {
   display: flex;
   flex-wrap: wrap;
@@ -73,6 +75,8 @@ header, footer {
 }
 header { top: 0; border-bottom: 1px solid var(--line); }
 footer { bottom: 0; margin-top: auto; border-top: 1px solid var(--line); }
+
+@media (max-height: 600px) { header, footer { position: static; } } /* with large text they would leave no room for the wallpapers */
 
 #skip-others, #skip-others[hidden] + #next { margin-left: auto; }
 
@@ -205,7 +209,7 @@ h3 { margin: 22px 0 6px; font-size: inherit; font-weight: 650; }
 #rates caption { padding-bottom: 6px; font-weight: 650; text-align: left; }
 #rates :is(th, td) { padding: 5px 0; font-weight: 400; text-align: right; font-variant-numeric: tabular-nums; }
 #rates :is(th, td):first-child { width: 11em; padding-right: 14px; text-align: left; overflow-wrap: anywhere; }
-#rates thead th { border-bottom: 1px solid var(--line); color: var(--quiet); font-size: 13px; }
+#rates thead :is(th, td) { border-bottom: 1px solid var(--line); color: var(--quiet); font-size: 13px; }
 #rates tbody tr:hover { background: var(--panel); }
 #rates .share { width: 4.5em; font-weight: 600; }
 #rates .of { width: 8em; color: var(--quiet); }
@@ -377,4 +381,22 @@ dialog::backdrop { background: rgb(0 0 0 / 0.65); }
 .error { color: var(--reject); }
 .error:empty { display: none; }
 #settings-form h3 { margin-top: 4px; }
+
+/* The first start, and the error log */
+#welcome { width: min(600px, calc(100vw - 32px)); padding: 24px 26px; }
+#welcome-form { display: grid; gap: 10px; }
+#welcome h2 { font-size: 22px; }
+#welcome h3 { margin: 8px 0 0; }
+#welcome fieldset { display: grid; gap: 8px; min-width: 0; margin: 8px 0; padding: 0; border: 0; }
+#welcome legend, #welcome [for="welcome-folder"] { padding: 0; font-weight: 650; }
+#welcome legend { margin-bottom: 8px; }
+#welcome-websites { display: grid; gap: 8px; }
+#welcome .check { align-items: baseline; }
+#welcome .check input { flex: none; translate: 0 3px; }
+#welcome-folder { cursor: text; }
+.three { display: flex; flex-wrap: wrap; gap: 6px 24px; margin: 0; padding: 0; list-style: none; }
+#log { width: min(860px, calc(100vw - 32px)); padding: 22px; }
+#log h2 { margin-bottom: 8px; font-size: 18px; }
+#log textarea { display: block; width: 100%; height: min(46vh, 420px); margin: 12px 0; padding: 10px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--page); color: inherit; font: 13px/1.5 ui-monospace, Consolas, monospace; resize: vertical; }
 #settings-form .buttons { position: sticky; bottom: -22px; margin: 6px -22px -22px; padding: 12px 22px; border-top: 1px solid var(--line); background: var(--panel); }
