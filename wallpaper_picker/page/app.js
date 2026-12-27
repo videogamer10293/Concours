@@ -652,7 +652,6 @@ function paintViews() {
     $("update-link").hidden = $("update-skip").hidden = Boolean(step);
   }
   if (app.restoring && !$("restore").open) askToClose();
-  if (app.welcome && !welcomed && !$("welcome").open) openWelcome();
   const { state, step, there, size } = app.setup;
   if (state === "working" && step !== "removing" && there < size) {
     $("open-model").querySelector(".count").textContent = `${Math.floor(100 * there / size)}%`;
@@ -1239,7 +1238,7 @@ $("open-filters").addEventListener("click", () => {
   $("filter-words").focus();
 });
 $("filters-close").addEventListener("click", () => $("filters").close());
-const DIALOGS = ["settings", "filters", "brands", "slideshow", "restore", "log", "welcome"];
+const DIALOGS = ["settings", "filters", "brands", "slideshow", "restore", "log"];
 let byKey = false; // whether the last button on the page itself was pressed with the keyboard
 document.addEventListener("click", (event) => { if (!document.querySelector("dialog[open]")) byKey = event.detail === 0; }, true);
 /** After a click, the focus goes back to the wallpapers, or Space would press the same button again. With the keyboard it stays where it was. */
@@ -1494,48 +1493,6 @@ $("log-copy").addEventListener("click", async () => {
     document.execCommand("copy");
   }
   say("Copied. You can paste it into your report.");
-});
-
-// ---------- The first start ----------
-
-const ABOUT_WEBSITES = {
-  wsupercars: "new and rare cars, mostly the manufacturers’ own pictures",
-  "supercars.net": "galleries of new cars, cars for sale and motorsport",
-  wallhaven: "added by its users: photos, but also art and game pictures",
-};
-
-let welcomed = false; // an answer from just before that may still be on its way
-function openWelcome() {
-  $("welcome-websites").replaceChildren(...app.websites.filter(({ ready }) => ready).map(({ name, title }) => {
-    const label = document.createElement("label"), box = document.createElement("input"), text = document.createElement("span");
-    label.className = "check";
-    box.type = "checkbox";
-    box.checked = true;
-    box.dataset.name = name;
-    text.append(title, " ", quiet(ABOUT_WEBSITES[name] ?? ""));
-    label.append(box, text);
-    return label;
-  }));
-  $("welcome-folder").value = app.settings.folder;
-  $("welcome-error").textContent = "";
-  $("welcome").showModal();
-}
-$("welcome").addEventListener("cancel", (event) => event.preventDefault()); // or the page would stay empty without a reason
-$("welcome-form").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const boxes = [...$("welcome-websites").querySelectorAll("input")];
-  if (!boxes.some(({ checked }) => checked)) {
-    $("welcome-error").textContent = "Choose at least one website.";
-    return;
-  }
-  const off = boxes.filter(({ checked }) => !checked).map(({ dataset }) => dataset.name);
-  try {
-    await changeSettings({ folder: $("welcome-folder").value.trim(), without: { review: off, hidden: off }, welcomed: true });
-    welcomed = focusFirst = true;
-    $("welcome").close();
-  } catch (error) {
-    $("welcome-error").textContent = error.message;
-  }
 });
 
 // ---------- Buttons and keys ----------

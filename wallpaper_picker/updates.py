@@ -1,6 +1,6 @@
 """Is there a newer version of the app, and put it in place when the user presses Update.
 
-It asks GitHub once a day, and only for the number of the newest version. After a press on Update it downloads that version
+It asks GitHub now and then, and only for the number of the newest version. After a press on Update it downloads that version
 and compares it with the SHA-256 that GitHub gives for it. A program cannot replace its own files while it runs, so then
 another one goes on: the installer, or for the portable app the new version itself, started with --finish-update.
 """

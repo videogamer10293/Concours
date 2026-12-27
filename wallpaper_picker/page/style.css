@@ -382,19 +382,7 @@ dialog::backdrop { background: rgb(0 0 0 / 0.65); }
 .error:empty { display: none; }
 #settings-form h3 { margin-top: 4px; }
 
-/* The first start, and the error log */
-#welcome { width: min(600px, calc(100vw - 32px)); padding: 24px 26px; }
-#welcome-form { display: grid; gap: 10px; }
-#welcome h2 { font-size: 22px; }
-#welcome h3 { margin: 8px 0 0; }
-#welcome fieldset { display: grid; gap: 8px; min-width: 0; margin: 8px 0; padding: 0; border: 0; }
-#welcome legend, #welcome [for="welcome-folder"] { padding: 0; font-weight: 650; }
-#welcome legend { margin-bottom: 8px; }
-#welcome-websites { display: grid; gap: 8px; }
-#welcome .check { align-items: baseline; }
-#welcome .check input { flex: none; translate: 0 3px; }
-#welcome-folder { cursor: text; }
-.three { display: flex; flex-wrap: wrap; gap: 6px 24px; margin: 0; padding: 0; list-style: none; }
+/* The error log */
 #log { width: min(860px, calc(100vw - 32px)); padding: 22px; }
 #log h2 { margin-bottom: 8px; font-size: 18px; }
 #log textarea { display: block; width: 100%; height: min(46vh, 420px); margin: 12px 0; padding: 10px; border: 1px solid var(--line); border-radius: 8px;

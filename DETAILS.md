@@ -103,7 +103,7 @@ The app downloads only the exact files it was tried with, and compares their SHA
 
 **When a website changes.** If the app no longer understands a website's lists, or ten cars in a row on wsupercars or thirty posts on Supercars.net have no picture at all, it stops reading that website's lists for six hours and says so. What it could not read does not count as read, so nothing is missed after an update. Previews and pictures that it knows already are still loaded. If five previews in a row are gone, it leaves the website alone for an hour and tries those again after the next start. For comparison: among 390 cars and posts of these two websites, at most 4 in a row had no photos, and none of 2,864 previews was gone.
 
-Once a day, the app also asks GitHub for the number of its newest version. It sends nothing about you or your choices. You can turn this off in **Settings**.
+When it opens, and every three hours while it is open, the app also asks GitHub for the number of its newest version. It sends nothing about you or your choices. You can turn this off in **Settings**.
 
 When you press **Update**, it downloads that version from the project's releases on GitHub, and compares it with the SHA-256 checksum that GitHub gives for it. A file that differs is deleted and not used. The installed app then runs the new installer. The portable app replaces only its own program files, and puts the old ones back if that fails. `data`, `model` and everything else in its folder are left alone.
 

@@ -147,7 +147,7 @@ def run(port: int, data: Path, own_window: bool, open_browser: bool, updates_fro
     server.picker = Picker(data, [WSupercars(), Wallhaven(), AlphaCoders(), SupercarsNet()], Model(HOME / "model", data / "model.log"),
                            default_folder=_pictures() / "Car Wallpapers", home=HOME if PORTABLE else None,
                            runtime=Path(sys._MEIPASS) / "runtime" if PACKAGED else None, screens=window.screens,
-                           updater=updater, cars=Cars(), welcome=True)
+                           updater=updater, cars=Cars())
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         server.picker.start()

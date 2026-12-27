@@ -1,4 +1,4 @@
-"""What happens when a website changes, or sends something that no wallpaper website should. And the first start."""
+"""What happens when a website changes, or sends something that no wallpaper website should."""
 
 import io
 import tempfile
@@ -11,7 +11,7 @@ import requests
 from PIL import Image
 
 from tests.fake_site import FakeAnswers, FakeSession, FakeWallhaven, car, photo
-from tests.test_picker import FakeModel, PickerTest, dates
+from tests.test_picker import PickerTest, dates
 from wallpaper_picker import report, site as site_module
 from wallpaper_picker.picker import MISSING, Picker
 from wallpaper_picker.pictures import open_picture
@@ -157,34 +157,6 @@ class ThingsThatNoWebsiteShouldSend(PickerTest):
             with self.assertRaisesRegex(NotFound, "far too large"):
                 self.site.thumbnail(address)
         self.assertLess(sum(read), 2_000_000)
-
-
-class TheFirstStart(PickerTest):
-    def start(self):
-        picker = Picker(self.temp / "new", [WSupercars(self.session, pause=0)], FakeModel(), self.folder, welcome=True)
-        self.addCleanup(picker.stop)
-        return picker
-
-    def test_no_website_is_asked_before_the_user_has_chosen(self):
-        self.make(car(1, "2026-01-01T00:00:00"))
-        picker = self.picker = self.start()
-        self.work()
-        self.assertEqual((self.session.asked, picker.state()["welcome"]), ([], True))
-        with self.assertRaises(ValueError):
-            picker.change_settings({"folder": "not a full path", "welcomed": True})
-        self.assertTrue(picker.state()["welcome"])
-        picker.change_settings({"without": {"review": [], "hidden": []}, "welcomed": True})
-        self.work()
-        self.assertEqual((picker.state()["welcome"], len(self.review())), (False, 1))
-        picker.stop()
-        self.assertFalse(self.start().welcome, "only once")
-
-    def test_someone_who_used_an_earlier_version_is_not_welcomed(self):
-        self.make(car(1, "2026-01-01T00:00:00"))
-        self.work()
-        self.picker.stop()
-        (self.temp / "data").rename(self.temp / "new")
-        self.assertFalse(self.start().welcome)
 
 
 class TheErrorLog(unittest.TestCase):

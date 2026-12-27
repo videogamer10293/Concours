@@ -4,8 +4,6 @@ At a concours, judges look at beautiful cars one by one and choose the best. Wit
 
 Concours shows you car photos from several websites. You approve the ones you like, and it saves them in one folder, in the best size for your screen. Press one button, and Windows shuffles them on your desktop.
 
-![The Review tab of Concours: a page of cars, each with the buttons Approve, Reject and Skip car](docs/review.jpg)
-
 - **Quick to use:** one key to approve, one to reject, one to skip a car.
 - **Less to look through:** photos with a very white background are set aside for you, and you can hide brands or add filters of your own.
 - **The car stays in view:** when a photo has another shape than your screen, the app keeps the part with the car in the middle.
@@ -28,15 +26,11 @@ The app's window needs Microsoft Edge WebView2, which most computers already hav
 
 ## Pick your first wallpapers
 
-1. Open Concours, choose the websites that the photos should come from, and press **Start**. The first photos appear within a few seconds.
+1. Open Concours. The first photos appear within a few seconds.
 2. Press `Space` to see them one at a time.
 3. Press `↑` to approve a photo, `↓` to reject it, or `→` to skip that car.
 
-![One photo at a time: the one to decide about is large, with the one before above it and the next one below it](docs/one-at-a-time.jpg)
-
-*The cars in these pictures are drawn. In the app you see photos.*
-
-Approved wallpapers are saved in **Pictures > Car Wallpapers**, unless you choose another folder at the start or later in **Settings**.
+Approved wallpapers are saved in **Pictures > Car Wallpapers**. You can choose another folder in **Settings**.
 
 You first see one photo of each car. If you approve or reject it, the other photos of that car follow. When you look at one photo at a time, no new car comes up until you have decided about all of them. If you skip the car, you see no more of it.
 

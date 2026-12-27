@@ -440,7 +440,7 @@ class NewVersions(PickerTest):
         self.picker.updater = updates.Updater(github, self.picker.data / "update")
         for _ in range(3):
             self.picker.look_for_update()
-        self.assertEqual(github.asked, 1, "once a day, and not again and again without an answer")
+        self.assertEqual(github.asked, 1, "not again and again, with or without an answer")
         return self.picker.state()["update"]
 
     def test_tells_about_a_newer_one_until_the_user_skips_it(self):
@@ -454,6 +454,22 @@ class NewVersions(PickerTest):
         for tag, ok in (("v0.9.0", True), (f"v{__version__}", True), ("v99.0.0", False), ("newest <b>", True), (None, True)):
             with self.subTest(tag):
                 self.assertIsNone(self.ask(tag, ok))
+
+    def test_looks_again_after_a_while_and_at_every_start(self):
+        self.ask(f"v{__version__}")
+        github = self.GitHub("v99.0.0")
+        self.picker.updater = updates.Updater(github, self.picker.data / "update")
+        self.picker.look_for_update()
+        self.assertEqual(github.asked, 0)
+        with mock.patch.object(picker_module.time, "monotonic", return_value=time.monotonic() + picker_module.UPDATES_AFTER):
+            self.picker.look_for_update()
+        self.assertEqual(self.picker.state()["update"]["version"], "99.0.0")
+        self.picker.stop()
+        newer = self.GitHub("v99.0.1")  # it came out just after the last look
+        self.picker = Picker(self.temp / "data", [], FakeModel(), self.folder, updater=updates.Updater(newer, self.temp / "update"))
+        self.addCleanup(self.picker.stop)
+        self.picker.look_for_update()
+        self.assertEqual(self.picker.state()["update"]["version"], "99.0.1")
 
     def test_does_not_ask_if_the_user_does_not_want_it(self):
         self.make()

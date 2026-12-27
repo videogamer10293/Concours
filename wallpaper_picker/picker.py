@@ -40,8 +40,8 @@ UNATTENDED = 200               # requests to make for the review page before the
 NEW_CARS_AFTER = 12 * 60 * 60  # seconds before looking for new cars in a list again
 BRANDS_AFTER = 30 * DAY
 TO_CHOOSE_FROM = 60            # cars to know of on each website, so that the likeliest can come first
-UPDATES_AFTER = DAY            # seconds before looking for a new version of the app again...
-UPDATES_RETRY = 6 * 60 * 60    # ...or if there was no answer
+UPDATES_AFTER = 3 * 60 * 60    # seconds before looking for a new version of the app again, while it stays open...
+UPDATES_RETRY = 60 * 60        # ...or if there was no answer
 TRIES = 3
 MISSING = 5                    # previews in a row that a website no longer has. Then it has changed, and they are not given up
 VIEWS = ("review", "hidden", "approved", "framing", "rejected")
@@ -63,11 +63,10 @@ REASONS = {"have": "You already have this one", "white": "White background", "no
 class Picker:
     def __init__(self, data: Path, sites: list[Site], model: Model, default_folder: Path, home: Path | None = None,
                  runtime: Path | None = None, screens: Callable[[], list[tuple[int, int]]] = list,
-                 updater: updates.Updater | None = None, cars: Cars | None = None, welcome: bool = False):
+                 updater: updates.Updater | None = None, cars: Cars | None = None):
         """`home` is the app's folder, if it may be moved. Folders and files inside it are remembered from there.
         `screens` finds the resolutions of this computer's screens, if it can. `updater` is for new versions of the app.
-        `cars` finds the car in a picture. Without it, the user or Windows chooses which part shows.
-        `welcome`: someone who is new chooses the websites first, and none of them is contacted before that."""
+        `cars` finds the car in a picture. Without it, the user or Windows chooses which part shows."""
         self.home, self.data, self.updater, self.cars = home, data, updater, cars
         self.thumbs = data / "thumbs"
         self.originals = data / "originals"  # whole pictures of which the user has not yet seen which part was saved
@@ -75,7 +74,6 @@ class Picker:
             folder.mkdir(parents=True, exist_ok=True)
         self.sites = {site.name: site for site in sites}
         self.library = Library(data / "library.db", mixed=" ".join(site.name for site in sites if site.mixed))
-        self.welcome = welcome and self.library.is_new and not self.library.settings()["welcomed"]
         self.looks = looks.Album({wallpaper: looks.from_text(look) for wallpaper, look in self.library.looks().items()})
         self.existing = looks.Album({one["id"]: looks.from_text(one["look"]) for one in self.library.existing().values()})
         self.matching = threading.Lock()  # held while a new picture is compared and added to one of these two
@@ -84,7 +82,7 @@ class Picker:
         self.model = model
         self.setup = ModelSetup(model, runtime, when_tested=self._tested)
         self.default_folder = default_folder
-        self.no_answer = -float(UPDATES_RETRY)  # when GitHub last did not answer
+        self.next_look = 0.0       # when to look for a new version of the app. The first time is at the start
         self.restoring = False     # a backup waits for the next start
         self.loaded = 0            # requests made for the review page since the user last did something
         self.decided: deque[float] = deque(maxlen=AHEAD)  # when the last decisions were made
@@ -220,7 +218,6 @@ class Picker:
         settings = self.library.settings()
         existing, update, skipped = settings["existing"], settings.pop("update"), settings.pop("skipped_update")
         settings.pop("restored", None)
-        settings.pop("welcomed")
         without, key = settings.pop("without"), settings.pop("alphacoders_key")
         screen = {"chosen": settings["screen"] is not None, "largest": settings.pop("largest_screen"), "page": self.page_screen}
         return {
@@ -247,7 +244,6 @@ class Picker:
             "ahead": self.ahead,
             "unattended": UNATTENDED,
             "version": __version__,
-            "welcome": self.welcome,
             "update": ({"version": update["version"], "link": updates.link(update["version"])} | self.updater.state()
                        if self.updater and settings["updates"] and update and update["version"] not in (None, skipped)
                        and updates.is_newer(update["version"], __version__) else None),
@@ -520,16 +516,12 @@ class Picker:
     # ---------- New versions ----------
 
     def look_for_update(self) -> bool:
-        """Ask GitHub once a day for the number of the newest version. That is all the app does about it, besides telling."""
-        settings = self.library.settings()
-        checked = (settings["update"] or {}).get("checked", 0)
-        if (self.updater and settings["updates"] and not 0 <= time.time() - checked < UPDATES_AFTER
-                and time.monotonic() - self.no_answer >= UPDATES_RETRY):
+        """Ask GitHub for the number of the newest version, at the start and now and then. That is all the app does about it, besides telling."""
+        if self.updater and self.library.settings()["updates"] and time.monotonic() >= self.next_look:
             version = updates.newest(self.updater.session, self.updater.api)
+            self.next_look = time.monotonic() + (UPDATES_AFTER if version else UPDATES_RETRY)
             if version:
-                self.library.change_settings({"update": {"checked": time.time(), "version": version}})
-            else:
-                self.no_answer = time.monotonic()
+                self.library.change_settings({"update": {"version": version}})
         return False
 
     def decide(self, decisions: dict[int, str]) -> list[str]:
@@ -554,8 +546,6 @@ class Picker:
         for name, value in changes.items():
             if name in ("hide_white", "hide_renders", "only_photos", "only_wide", "highest", "center", "likely_first", "updates"):
                 valid = isinstance(value, bool)
-            elif name == "welcomed":
-                valid = value is True
             elif name == "without":  # {list: [websites to leave out of it]}, only for the lists that change
                 valid = (isinstance(value, dict) and set(value) <= set(VIEWS)
                          and all(isinstance(names, list) and all(name in self.sites for name in names) for names in value.values()))
@@ -594,7 +584,6 @@ class Picker:
             changes["without"] = self.library.settings()["without"] | changes["without"]
         screen = self.screen
         self.library.change_settings(changes)
-        self.welcome = self.welcome and "welcomed" not in changes
         self._set_up_sites()
         self._if_new_screen(screen)
         if {"hide_renders", "only_photos", "without"} & set(changes):
@@ -721,7 +710,7 @@ class Picker:
         if site.rest_left():
             return False
         sites = self._chosen("review")
-        chosen = site in sites and not self.welcome
+        chosen = site in sites
         if chosen and self._try(site, self._load_watched) or chosen and self._try(site, self._refresh_lists):
             return True
         by_site = self.library.counts(self.model_in_use)
