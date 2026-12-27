@@ -58,7 +58,7 @@ async function update() {
     if ($("preview").open) wanted = Math.max(wanted, current + 1 + LOOK_AHEAD); // the full-screen view does not stop at the end of a page
     const list = JSON.stringify([view, round, changes, wanted, app.counts]);
     const news = view === "review" || list !== fetched; // a long list is not sent again and again if nothing happened
-    if (news && (cards.length < wanted || $("preview").open) || cards.some(isSaving)) {
+    if (news && (cards.length < wanted || $("preview").open) || cards.some(isSaving) || cards.some(isLooking)) {
       const asOf = changes;
       const found = await ask(`/api/cards?view=${view}&limit=${wanted}`);
       if (thisRound === round && asOf === changes) {
@@ -102,6 +102,7 @@ function merge(found, wanted) {
     const card = shown.get(data.id);
     if (card) {
       Object.assign(card.data, data);
+      if (inFraming()) aim(card.node.querySelector("img"), card.data); // the app may have found the car since
       paintCard(card);
     } else if (wanted && data.opened && $("preview").open) {
       addCard(data, afterThisCar());
@@ -494,6 +495,8 @@ function paintSize(node, { size, small }) {
   node.title = small ? "Even the best version is smaller than your screen, so it will look a little soft." : "";
 }
 
+/** Whether the app has yet to look for the car in this one. */
+const isLooking = ({ data }) => inFraming() && data.looking && !data.framed && data.decision === "approved";
 const isSaving = ({ data }) => data.decision === "approved" && !data.saved && !data.problem;
 
 const capital = (text) => text[0].toUpperCase() + text.slice(1);
@@ -501,7 +504,8 @@ const capital = (text) => text[0].toUpperCase() + text.slice(1);
 function outcome({ data }) {
   if (data.decision === "rejected") return data.automatic ? data.reason : "Rejected";
   if (data.decision === "skipped") return data.group === "photo" ? "Skipped" : `${capital(data.group)} skipped`;
-  if (inFraming()) return data.framed ? "Checked" : data.centered === null && app.settings.center ? "No car found" : "";
+  if (inFraming()) return data.framed ? "You checked this" : !app.settings.center ? "Check this"
+    : `Check this: ${data.looking ? "looking for the car…" : data.centered === null ? "no car found" : "car centered"}`;
   if (data.decision === "approved") return data.problem ? "Not saved" : data.saved ? "Saved" : "Saving…";
   return data.reason || "";
 }

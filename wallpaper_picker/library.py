@@ -403,9 +403,10 @@ class Library:
                                     "ORDER BY decision = 'new', id LIMIT 1"))
 
     def without_middle(self, limit: int) -> list[int]:
-        """Some of which it is not known yet where the car is. Those that are still to be decided about go first."""
+        """Some of which it is not known yet where the car is, and that the user still has to frame or decide about."""
         return [row["id"] for row in self._all("SELECT id FROM wallpapers WHERE thumb = 1 AND middle IS NULL "
-                                               "ORDER BY decision != 'new', id LIMIT ?", (limit,))]
+                                               "AND (decision = 'approved' AND NOT framed OR decision = 'new') "
+                                               "ORDER BY decision = 'new', id LIMIT ?", (limit,))]
 
     def set_middles(self, middles: dict[int, str]) -> None:
         with self.lock, self.db:

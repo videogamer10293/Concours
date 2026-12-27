@@ -142,6 +142,19 @@ class CenteringTheCar(CenteringBase):
         self.work()
         self.assertEqual(self.picker.cars.asked, before)
 
+    def test_does_not_wait_for_the_model_or_look_at_what_was_rejected(self):
+        self.make()
+        one, two, three = [row["id"] for row in self.picker.library._all("SELECT id FROM wallpapers ORDER BY id")]
+        self.approve(one)
+        self.picker.decide({two: "rejected"})
+        self.picker.library.db.execute("UPDATE wallpapers SET middle = NULL, cut = NULL")
+        self.assertEqual(self.picker.library.without_middle(9), [one, three], "what the user still has to frame goes first")
+        self.assertEqual([(card["centered"], card["looking"]) for card in self.picker.cards("framing", 9)], [(None, True)])
+        with mock.patch.object(self.picker, "_score_one", side_effect=AssertionError("the model came first")):
+            self.assertTrue(self.picker.check())
+        self.assertEqual([(card["centered"], card["looking"]) for card in self.picker.cards("framing", 9)], [(1.0, False)])
+        self.assertEqual(self.picker.state()["counts"]["framing"], 1, "the user still has to check it")
+
     def test_goes_on_if_the_detector_does_not_work(self):
         with mock.patch("traceback.print_exc"):
             self.make(finder=Cars(Path("nothing here.onnx")))

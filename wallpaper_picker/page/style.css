@@ -159,6 +159,7 @@ body:not([data-view="framing"]) .card[data-decision="approved"] .shot { box-shad
 }
 .tag:empty { display: none; }
 .card[data-decision="approved"] .tag { color: var(--approve); }
+body[data-view="framing"] .card[data-decision="approved"]:not(.framed) .tag { color: inherit; } /* the user has yet to say so */
 .card[data-decision="rejected"] .tag, .card[data-decision="skipped"] .tag, .card[data-decision] .tag.problem { color: var(--reject); }
 
 .actions { position: absolute; right: 8px; bottom: 8px; display: flex; gap: 6px; opacity: 0; transition: opacity 0.12s; }

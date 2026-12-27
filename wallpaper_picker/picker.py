@@ -337,7 +337,7 @@ class Picker:
                            else REASONS.get(w["reason"])),
                 "car": w["car"], "opened": bool(w["opened"]), "others": w["others"], "site": site.title, "group": site.group,
                 "size": size, "small": sharpness(size, screen) < 1, "saved": bool(w["file"]), "problem": w["problem"], "cut": cut,
-                "centered": centered,
+                "centered": centered, "looking": view == "framing" and centered is None and w["middle"] is None and self._centers,
             })
         return cards
 
@@ -719,8 +719,9 @@ class Picker:
         return self.look_at_existing() or self.check() or any(self.load(site) for site in sites)
 
     def check(self) -> bool:
-        """Compare a new thumbnail with the earlier ones, or else ask the model about one."""
-        return self._recognise_one() or self._score_one() or self._find_some()
+        """Compare a new thumbnail with the earlier ones, or find the cars in some, or else ask the model about one. The model
+        goes last, because it can be busy for as long as the user goes on."""
+        return self._recognise_one() or self._find_some() or self._score_one()
 
     def load(self, site: Site) -> bool:
         """Do the next useful thing with a website, at most one request. False if there is nothing to do."""
