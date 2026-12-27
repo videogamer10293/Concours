@@ -80,6 +80,7 @@ class Picker:
         self.to_look_at: deque[Path] = deque()  # pictures in the user's own folders
         self.search_folders = True
         self.model = model
+        self.unloaded = False      # by the user, until they load it again, switch on a filter that needs it, or restart the app
         self.setup = ModelSetup(model, runtime, when_tested=self._tested)
         self.default_folder = default_folder
         self.next_look = 0.0       # when to look for a new version of the app. The first time is at the start
@@ -237,7 +238,8 @@ class Picker:
                                               if site.rest_left() or site.changed_left()))
             or next(iter(self.problems.values()), None),
             "existing": {"known": len(self.existing.looks), "left": len(self.to_look_at)},
-            "model": {"state": self.model.state, "detail": self.model.detail},
+            "model": {"state": self.model.state, "detail": self.model.detail, "wanted": self._model_wanted(),
+                      "unloaded": self.unloaded, "borrowed": self.model.borrowed},
             "setup": self.setup.state(),
             "filters": self._filters(),
             "batch": BATCH,
@@ -586,6 +588,8 @@ class Picker:
         self.library.change_settings(changes)
         self._set_up_sites()
         self._if_new_screen(screen)
+        if changes.get("hide_renders") or changes.get("only_photos"):
+            self.unloaded = False
         if {"hide_renders", "only_photos", "without"} & set(changes):
             self._use_model()
         if {"folder", "existing"} & set(changes):
@@ -613,17 +617,29 @@ class Picker:
             self.library.remove_filter(change["remove"])
         else:
             raise ValueError("Unknown filter.")
+        switched_on = self.library.filters()[-1:] if "add" in change else [
+            one for one in self.library.filters() if change.get("used") and one["id"] == change["id"]]
+        if any(one["kind"] == "picture" for one in switched_on):
+            self.unloaded = False
         self._use_model()
         self.carry_on()
 
     def change_model(self, action: str) -> None:
-        """Set up the model, or remove it."""
+        """Set up the model or remove it, or take it out of the memory for a while."""
         if action in ("start", "anyway"):
             self.setup.start(anyway=action == "anyway")
         elif action == "pause":
             self.setup.pause()
         elif action == "test":
             self.setup.test()
+        elif action in ("unload", "load"):
+            if self.setup.busy:
+                raise ValueError("The model is being set up or tested. Wait until that is done, or pause it.")
+            self.unloaded = action == "unload"
+            if self.unloaded:
+                self.model.stop()
+            else:
+                self._use_model()
         elif action == "remove":
             if self.setup.busy:
                 raise ValueError("Pause the setup first.")
@@ -637,7 +653,8 @@ class Picker:
         """The model works. If the user has just set it up, use it for what it is there for."""
         if first:
             self.library.change_settings({"hide_renders": True, "only_photos": True})
-        if self._model_wanted():
+            self.unloaded = False
+        if self._model_wanted() and not self.unloaded:
             self.model.start()  # it usually still runs after the test
         else:
             self.model.stop()
@@ -660,7 +677,7 @@ class Picker:
 
     def _use_model(self) -> None:
         if self._model_wanted():
-            if self.setup.busy and not self.model.installed:
+            if self.unloaded or self.setup.busy and not self.model.installed:
                 return
             self.model.start()
             if self.model.state == "missing":

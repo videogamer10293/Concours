@@ -85,7 +85,7 @@ The app downloads only the exact files it was tried with, and compares their SHA
 
 **Speed.** The model takes up to 30 seconds to start, and then answers about 5 to 15 questions a second on a graphics card. Without one, it took 5 minutes to set up and 20 seconds for each question on one of GitHub's machines.
 
-**Memory.** It leaves the graphics card's memory after 5 minutes without work, and stops when no filter needs it or you close the app.
+**Memory.** It leaves the graphics card's memory after 5 minutes without work, and stops when no filter needs it or you close the app. **Unload model** at the top right stops it at once. It then stays unloaded until you press **Load model**, switch on a filter that needs it, or open the app again. The button is not there if the app uses your own server (see below), because only you can stop that one.
 
 **Faster on NVIDIA cards.** The CUDA version of llama.cpp is about twice as fast: 13 instead of 6 pictures a second on an RTX 5070 Ti, with the same verdict for 118 of 120 pictures. Unpack it from [its releases](https://github.com/ggml-org/llama.cpp/releases), with the matching `cudart` file, into a folder named `llama.cpp` in the `model` folder. That folder is beside `Concours.exe`, or in `%LOCALAPPDATA%\Concours` if you used the installer.
 

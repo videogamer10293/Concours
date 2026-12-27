@@ -86,6 +86,8 @@ Many car wallpapers are computer renders, not photos. Concours can add an AI mod
 
 Open **AI model** at the top right and choose **Download and set up**. The download is 6.2 GB, and you need a graphics card with about 7 GB of free memory, which usually means an 8 GB card or better. The app tells you if yours seems incompatible. You can remove the model on the same page.
 
+To free the memory of your graphics card, for example before a game, press **Unload model** at the top right. Your filters stay as they are, and wallpapers are shown without the model's check until you press **Load model**.
+
 With the model you can also filter by what a picture shows, such as `people` or `the inside of a car`.
 
 It makes mistakes now and then, so look through **Probably not** from time to time. [How well it did in our tests](DETAILS.md#how-well-the-filters-work)

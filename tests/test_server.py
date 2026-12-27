@@ -2,6 +2,7 @@ import base64
 import io
 import json
 import math
+import re
 import tempfile
 import threading
 import time
@@ -202,6 +203,15 @@ class TheLocalServer(unittest.TestCase):
             self.assertEqual(self.post("/api/settings", body).status_code, 400, body)
 
 
+class ThePage(unittest.TestCase):
+    def test_no_two_functions_have_the_same_name(self):
+        """The browser would silently use the last one for both."""
+        script = (Path(__file__).parent.parent / "wallpaper_picker" / "page" / "app.js").read_text(encoding="utf-8")
+        names = re.findall(r"^(?:async )?function (\w+)", script, re.M)
+        self.assertGreater(len(names), 50)
+        self.assertEqual({name for name in names if names.count(name) > 1}, set())
+
+
 class AskingTheModel(unittest.TestCase):
     def ask(self, words, picture=DARK):
         """Score a picture with a stand-in model that answers with these words and chances."""
@@ -250,6 +260,23 @@ class AskingTheModel(unittest.TestCase):
     def test_rejects_a_model_that_does_not_answer_the_question(self):
         with self.assertRaisesRegex(ModelError, "does not answer yes or no"):
             self.ask({"The": 0.9, "yes": 0.1})
+
+    def test_a_question_that_unloading_cuts_short_is_not_a_problem(self):
+        check, _ = self.ask({"yes": 0.9})
+        for after, expected in ((lambda: None, "off"), (check.start, "on")):  # also if it was loaded again meanwhile
+            check.start()
+
+            def cut_short(*args, **kwargs):
+                check.stop()
+                after()
+                raise requests.ConnectionError
+            with mock.patch("wallpaper_picker.model.requests.post", cut_short), self.assertRaises(ModelError):
+                check.ask(RENDER, DARK)
+            self.assertEqual((check.state, check.detail), (expected, ""))
+        check.stop()
+        with self.assertRaisesRegex(ModelError, "not loaded"):
+            check.ask(RENDER, DARK)
+        self.assertEqual(check.state, "off")
 
     def test_reports_when_no_model_is_set_up(self):
         check = Model(Path("nowhere"), Path("unused.log"), port=1)

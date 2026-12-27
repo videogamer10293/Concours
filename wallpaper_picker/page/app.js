@@ -541,7 +541,7 @@ function paintWebsites() {
     box.checked = usable && !app.without[view].includes(name);
     box.dataset.name = name;
     box.addEventListener("change", () => {
-      letGo();
+      returnFocus();
       if (!usable) {
         box.checked = false;
         return act(() => openSettings("alphacoders-key"));
@@ -593,7 +593,7 @@ function paint() {
   if ($("filters").open) paintFilters();
   if ($("settings").open) paintExisting();
   $("model").textContent = {
-    off: "",
+    off: model.wanted && model.unloaded ? "The model is unloaded. Wallpapers are shown without its check." : "",
     missing: "No model is set up yet. See AI model above.",
     starting: "Starting the model…",
     on: "",
@@ -633,12 +633,18 @@ function paintSeen() {
   $("frame-all").textContent = unframed === 1 ? "This one looks good" : here.length < cards.length ? `The ${unframed} seen so far look good` : `All ${unframed} on this page look good`;
 }
 
+const isLoaded = ({ state }) => state === "starting" || state === "on";
+
 function paintViews() {
   for (const button of [...$("views").children, $("open-model")]) {
     button.setAttribute("aria-current", button.dataset.view === view ? "page" : "false");
     const count = button.querySelector(".count");
     if (count) count.textContent = app.counts[button.dataset.view] || "";
   }
+  const { model } = app;
+  $("switch-model").hidden = app.setup.state !== "ready" || !model.wanted || model.borrowed;
+  $("switch-model").textContent = isLoaded(model) ? "Unload model" : "Load model";
+  $("switch-model").title = isLoaded(model) ? "Frees the memory of the graphics card. Your filters stay as they are." : "";
   $("update").hidden = !app.update;
   if (app.update) {
     const { version, link, possible, step, share, problem } = app.update;
@@ -1101,6 +1107,10 @@ function paintSetup() {
 }
 
 $("open-model").addEventListener("click", () => show("model"));
+$("switch-model").addEventListener("click", () => {
+  returnFocus();
+  act(() => change("model", { action: isLoaded(app.model) ? "unload" : "load" }));
+});
 $("setup-start").addEventListener("click", () => act(() => change("model", { action: app.setup.weak ? "anyway" : "start" })));
 $("setup-pause").addEventListener("click", () => act(() => change("model", { action: "pause" })));
 $("setup-test").addEventListener("click", () => act(() => change("model", { action: "test" })));
@@ -1242,12 +1252,12 @@ const DIALOGS = ["settings", "filters", "brands", "slideshow", "restore", "log"]
 let byKey = false; // whether the last button on the page itself was pressed with the keyboard
 document.addEventListener("click", (event) => { if (!document.querySelector("dialog[open]")) byKey = event.detail === 0; }, true);
 /** After a click, the focus goes back to the wallpapers, or Space would press the same button again. With the keyboard it stays where it was. */
-function letGo() {
+function returnFocus() {
   if (byKey || document.querySelector("dialog[open]")) return;
   document.activeElement.blur();
   cards[current]?.node.focus({ preventScroll: true });
 }
-for (const id of DIALOGS) $(id).addEventListener("close", letGo);
+for (const id of DIALOGS) $(id).addEventListener("close", returnFocus);
 
 const describe = ({ kind, keep, text }) => `${keep ? "Show only" : "Hide"} ${kind === "title" ? "titles with" : "pictures that show"} ${text}`;
 
@@ -1512,7 +1522,7 @@ $("skip-others").addEventListener("click", () => act(skipOthers));
 $("frame-all").addEventListener("click", () => act(frameAll));
 for (const [id, name] of [["hide-white", "hide_white"], ["only-wide", "only_wide"], ["hide-renders", "hide_renders"], ["only-photos", "only_photos"], ["likely-first", "likely_first"]]) {
   $(id).addEventListener("change", (event) => {
-    letGo();
+    returnFocus();
     if (event.target.checked && ["hide_renders", "only_photos"].includes(name) && app.setup.state !== "ready") {
       event.target.checked = false;
       show("model");

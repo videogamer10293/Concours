@@ -63,6 +63,7 @@ class Model:
         self.lock = threading.RLock()
         self.process: subprocess.Popen | None = None
         self.started = 0.0
+        self.stops = 0  # how often it was stopped, so a question that this cut short is not taken for a problem
         self.state = "off"  # off, missing, starting, on, error
         self.detail = ""
 
@@ -75,6 +76,11 @@ class Model:
         """The program that runs the model: in the model folder, or installed on this computer."""
         name = "llama-server.exe" if os.name == "nt" else "llama-server"
         return next((str(path) for path in sorted(self.folder.rglob(name)) if "program.part" not in path.parts), None) or shutil.which("llama-server")
+
+    @property
+    def borrowed(self) -> bool:
+        """Whether another program runs it. Then only that program can take it out of the memory."""
+        return self.state == "on" and self.process is None
 
     def start(self) -> None:
         with self.lock:
@@ -97,6 +103,7 @@ class Model:
 
     def stop(self) -> None:
         with self.lock:
+            self.stops += 1
             self._end_process()
             self.state, self.detail = "off", ""
 
@@ -114,6 +121,10 @@ class Model:
 
     def ask(self, question: str, picture: bytes) -> float:
         """How likely the answer is yes, from 0 to 1."""
+        with self.lock:
+            stops = self.stops
+            if self.state != "on":
+                raise ModelError("The model is not loaded.")
         image = open_picture(picture)
         if image.format not in ("JPEG", "PNG") or max(image.size) > LARGEST:  # llama.cpp cannot read WebP
             image = image.convert("RGB")
@@ -135,7 +146,7 @@ class Model:
             reply.raise_for_status()
             words = reply.json()["choices"][0]["logprobs"]["content"][0]["top_logprobs"]
         except (requests.RequestException, ValueError, LookupError, TypeError) as error:
-            raise self._fail("The model stopped answering.") from error
+            raise self._fail("The model stopped answering.", stops) from error
 
         chance = {"yes": 0.0, "no": 0.0}
         for word in words:
@@ -143,7 +154,7 @@ class Model:
             if answer in chance:
                 chance[answer] += math.exp(word["logprob"])
         if sum(chance.values()) < 0.5:
-            raise self._fail("This model does not answer yes or no, so it cannot be used here.")
+            raise self._fail("This model does not answer yes or no, so it cannot be used here.", stops)
         return chance["yes"] / sum(chance.values())
 
     def _nobody_there(self) -> bool:
@@ -173,10 +184,12 @@ class Model:
             "--host", "127.0.0.1", "--port", self.url.rsplit(":", 1)[1], "--sleep-idle-seconds", str(IDLE_SECONDS),
         ]
 
-    def _fail(self, message: str) -> ModelError:
+    def _fail(self, message: str, stops: int | None = None) -> ModelError:
+        """`stops`: as it was when the question was asked. If the model was stopped since then, nothing is wrong."""
         with self.lock:
-            self._end_process()
-            self.state, self.detail = "error", message
+            if stops in (None, self.stops):
+                self._end_process()
+                self.state, self.detail = "error", message
         return ModelError(message)
 
     def _end_process(self) -> None:

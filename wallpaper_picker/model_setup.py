@@ -321,7 +321,6 @@ class ModelSetup:
         for folder in (self.program, self.folder / "program.part"):
             if folder.exists():
                 _patiently(lambda folder=folder: shutil.rmtree(folder))
-        self.model.stop()  # a question that was under way has only now noticed, and called it a problem
 
     def _stop_if_asked(self) -> None:
         if self.stopping.is_set():

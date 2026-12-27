@@ -28,7 +28,7 @@ class FakeModel:
         self.folder = Path("no model")
         self.server = "llama-server" if installed else None
         self.state, self.detail, self.scored = "off", "", 0
-        self.broken = False
+        self.broken = self.borrowed = False
 
     def start(self):
         self.state = "on" if self.installed else "missing"
@@ -763,6 +763,38 @@ class TheOptionalModel(PickerTest):
         self.work()
         self.assertEqual(len(self.review()), 1)
         self.assertEqual(self.picker.state()["model"]["detail"], "The model stopped answering.")
+
+    def test_the_user_can_unload_it_and_the_filters_do_not_bring_it_back(self):
+        self.make(*[car(n, date, wallpapers=1) for n, date in enumerate(dates(12), 1)], model=FakeModel(renders=(1, 5)))
+        self.picker.change_settings({"hide_renders": True})
+        self.picker.change_model("unload")
+        self.work()
+        for change in ({"hide_white": False}, {"without": {"review": []}}):
+            self.picker.change_settings(change)
+        self.picker.change_filters({"add": {"kind": "title", "text": "concept", "keep": False}})
+        self.picker._tested(False)
+        self.work()
+        state = self.picker.state()
+        self.assertEqual((state["model"]["state"], state["model"]["unloaded"], state["model"]["wanted"]), ("off", True, True))
+        self.assertEqual((state["settings"]["hide_renders"], len(self.review()), self.model.scored), (True, 12, 0))
+        self.picker.change_model("load")
+        self.assertEqual((self.model.state, self.picker.state()["model"]["unloaded"]), ("on", False))
+        self.work()
+        self.assertEqual((len(self.review()), self.model.scored), (10, 12))
+
+    def test_switching_on_a_filter_that_needs_it_loads_it_again(self):
+        self.make(car(1, "2026-01-01T00:00:00"))
+        self.picker.change_filters({"add": {"kind": "picture", "text": "people", "keep": False}})
+        number = self.picker.state()["filters"][0]["id"]
+        for switch_on in (lambda: self.picker.change_settings({"hide_renders": True}),
+                          lambda: self.picker.change_filters({"add": {"kind": "picture", "text": "a truck", "keep": False}}),
+                          lambda: self.picker.change_filters({"id": number, "used": True})):
+            self.picker.change_model("unload")
+            self.assertEqual(self.model.state, "off")
+            self.picker.change_filters({"id": number, "used": False})
+            self.assertEqual(self.model.state, "off")
+            switch_on()
+            self.assertEqual(self.model.state, "on")
 
 
 class WhiteBackgrounds(unittest.TestCase):
